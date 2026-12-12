@@ -49,24 +49,38 @@ jobs:
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
           test -x "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
 
-      - name: Restore the original APK signing key
+      - name: Restore the original APK signing key cache
         uses: actions/cache@v4
         with:
           path: build/debug.keystore
-          # This is the original cache key used before the update-signature regression.
           key: idroid-debug-keystore-${{ github.repository_owner }}
 
-      - name: Verify original signing key is available
+      - name: Restore original signing key from repository secret
+        env:
+          IDROID_KEYSTORE_B64: ${{ secrets.IDROID_KEYSTORE_B64 }}
+          IDROID_KEYSTORE_PASS: ${{ secrets.IDROID_KEYSTORE_PASS }}
         run: |
+          if [ -n "$IDROID_KEYSTORE_B64" ]; then
+            mkdir -p build
+            printf '%s' "$IDROID_KEYSTORE_B64" | base64 -d > build/debug.keystore
+            chmod 600 build/debug.keystore
+          fi
+
           if [ ! -s build/debug.keystore ]; then
-            echo "::error::The original APK signing keystore is not in the Actions cache. Refusing to create a different key that cannot update the installed app."
+            echo "::error::Original APK signing key is unavailable. Add the original keystore as the IDROID_KEYSTORE_B64 repository secret; refusing to generate a different key."
             exit 1
           fi
+
+          keytool -list -keystore build/debug.keystore -storepass "${IDROID_KEYSTORE_PASS:-android}" >/dev/null
 
       - name: Build ikernel for Android
         run: scripts/build.sh
 
       - name: Build APK
+        env:
+          IDROID_KEYSTORE_PASS: ${{ secrets.IDROID_KEYSTORE_PASS }}
+          IDROID_KEY_PASS: ${{ secrets.IDROID_KEY_PASS }}
+          IDROID_KEYSTORE_ALIAS: ${{ secrets.IDROID_KEYSTORE_ALIAS }}
         run: scripts/build-apk.sh
 
       - name: Verify APK
