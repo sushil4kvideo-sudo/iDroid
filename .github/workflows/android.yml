@@ -105,7 +105,6 @@ jobs:
           NOTES="iDroid APK build #$VERSION_CODE (version $VERSION_NAME), built from commit $GITHUB_SHA. This is a signed update APK for the existing iDroid package."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" --clobber
-            gh release edit "$TAG" --title "iDroid APK build #$VERSION_CODE" --notes "$NOTES" --prerelease
           else
             gh release create "$TAG" "$APK_PATH" \
               --title "iDroid APK build #$VERSION_CODE" \
