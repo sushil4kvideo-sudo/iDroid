@@ -49,17 +49,18 @@ jobs:
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
           test -x "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
 
-      - name: Restore persistent APK signing key
-        uses: actions/cache@v4
-        with:
-          path: build/debug.keystore
-          key: idroid-debug-apk-signing-key-v1
-
       - name: Build ikernel for Android
         run: scripts/build.sh
 
-      - name: Build APK
-        run: scripts/build-apk.sh
+      - name: Build APK with the original persistent signing key
+        env:
+          IDROID_KEYSTORE_B64: ${{ secrets.IDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$IDROID_KEYSTORE_B64" ]; then
+            echo "::error::IDROID_KEYSTORE_B64 repository secret is missing. Refusing to sign with a new key because that would break in-place updates."
+            exit 1
+          fi
+          scripts/build-apk.sh
 
       - name: Verify APK
         run: |
