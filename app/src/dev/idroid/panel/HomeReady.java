@@ -33,11 +33,14 @@ final class HomeReady {
         return at != 0 && (age >= ms || age < 0);  // (negative: the clock was set back)
     }
 
+    private final Context app;
     private final File dir;
     private final PanelView panel;
     private FileObserver observer;
+    private boolean mediaSynced;
 
     HomeReady(Context c, PanelView panel) {
+        this.app = c.getApplicationContext();
         this.dir = dir(c);
         this.panel = panel;
     }
@@ -63,6 +66,19 @@ final class HomeReady {
     }
 
     private void check() {
-        panel.onReady(new File(dir, NAME).exists());
+        boolean ready = new File(dir, NAME).exists();
+        panel.onReady(ready);
+        if (ready && !mediaSynced) {
+            mediaSynced = true;
+            Device d = Device.current(app);
+            GuestShare.syncLinkedFoldersAsync(app, d);
+            if (d.ios()) {
+                File mediaInbox = new File(GuestFileProvider.guestUserBase(app, d), "Media/iDroidMediaInbox");
+                String[] queued = mediaInbox.list();
+                if (queued != null && queued.length > 0) {
+                    Installer.signalWake(new File(new InstallJobs(d.home(app)).inbox, ".wake"), (byte) 'M');
+                }
+            }
+        }
     }
 }

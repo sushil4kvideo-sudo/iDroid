@@ -295,8 +295,12 @@ public final class SettingsActivity extends Activity {
         if (current.ios() || current == Device.MAC) {
             // Guest controls and offline file/media sharing.
             LinearLayout guest = group(null);
+            java.util.List<android.net.Uri> linked = GuestShare.linkedFolders(this);
+            String shareDetail = linked.isEmpty()
+                    ? getString(R.string.share_detail, current.system)
+                    : getString(R.string.share_folder_connected, GuestShare.folderLabel(linked.get(0)));
             row(guest, getString(R.string.share_title),
-                    getString(R.string.share_detail, current.system),
+                    shareDetail,
                     v -> startActivity(new android.content.Intent(this, GuestShareActivity.class)));
             if (current == Device.PHONE) {
                 row(guest, getString(R.string.nav_title), getString(R.string.nav_detail), v -> {

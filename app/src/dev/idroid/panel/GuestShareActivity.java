@@ -48,6 +48,7 @@ public final class GuestShareActivity extends Activity {
     private static final int REQ_PICK_MEDIA = 101;
     private static final int REQ_PICK_FILES = 102;
     private static final int REQ_SAVE_AS = 103;
+    private static final int REQ_CONNECT_FOLDER = 104;
 
     private Ui ui;
     private int WHITE, GREY, GREEN, CARD;
@@ -143,6 +144,9 @@ public final class GuestShareActivity extends Activity {
         render();
         final Device target = device;
         io.execute(() -> {
+            try {
+                GuestShare.syncLinkedFolders(getApplicationContext(), target);
+            } catch (IOException | RuntimeException ignored) { }
             List<GuestShare.Item> found = GuestShare.listGuestItems(getApplicationContext(), target);
             main.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -176,6 +180,20 @@ public final class GuestShareActivity extends Activity {
 
         // Android -> iOS card
         LinearLayout sendCard = ui.card(body, getString(R.string.share_send_to_ios_label));
+        List<Uri> connectedFolders = GuestShare.linkedFolders(this);
+        String folderDetail;
+        if (connectedFolders.isEmpty()) {
+            folderDetail = getString(R.string.share_connect_folder_detail, device.system);
+        } else {
+            StringBuilder names = new StringBuilder();
+            for (Uri u : connectedFolders) {
+                if (names.length() > 0) names.append(", ");
+                names.append(GuestShare.folderLabel(u));
+            }
+            folderDetail = getString(R.string.share_folder_connected, names.toString());
+        }
+        ui.row(sendCard, getString(R.string.share_connect_folder), folderDetail,
+                v -> onConnectFolderTapped(connectedFolders));
         ui.row(sendCard, getString(R.string.share_send_media),
                 getString(R.string.share_detail, device.system), v -> pickMediaToSend());
         ui.row(sendCard, getString(R.string.share_send_files),
@@ -446,6 +464,68 @@ public final class GuestShareActivity extends Activity {
         });
     }
 
+    private void onConnectFolderTapped(List<Uri> existing) {
+        if (existing.isEmpty()) {
+            launchConnectFolder();
+            return;
+        }
+        String[] choices = new String[] {
+                getString(R.string.share_folder_sync_now),
+                getString(R.string.share_folder_change),
+                getString(R.string.share_folder_disconnect)
+        };
+        new AlertDialog.Builder(this, R.style.Idroid_Dialog)
+                .setTitle(R.string.share_folder_actions_title)
+                .setItems(choices, (d, which) -> {
+                    if (which == 0) {
+                        syncConnectedFolderNow();
+                    } else if (which == 1) {
+                        launchConnectFolder();
+                    } else if (which == 2) {
+                        GuestShare.clearLinkedFolders(getApplicationContext());
+                        render();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void launchConnectFolder() {
+        try {
+            startActivityForResult(GuestShare.connectPhotosFolderIntent(), REQ_CONNECT_FOLDER);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.ipa_no_picker, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void syncConnectedFolderNow() {
+        transferring = true;
+        render();
+        io.execute(() -> {
+            GuestShare.SendResult sr = null;
+            String err = null;
+            try {
+                sr = GuestShare.syncLinkedFolders(getApplicationContext(), device);
+            } catch (IOException | RuntimeException e) {
+                err = e.getMessage();
+            }
+            final GuestShare.SendResult res = sr;
+            final String finalErr = err;
+            main.post(() -> {
+                transferring = false;
+                if (!isDestroyed()) reload();
+                if (finalErr != null) {
+                    Toast.makeText(this, getString(R.string.share_failed, finalErr), Toast.LENGTH_LONG).show();
+                } else if (res != null && res.totalSaved > 0) {
+                    Toast.makeText(this, getString(R.string.share_folder_synced, res.totalSaved, device.system),
+                            Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, R.string.share_folder_up_to_date, Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+    }
+
     private void pickMediaToSend() {
         if (Build.VERSION.SDK_INT >= 33) {
             try {
@@ -505,6 +585,12 @@ public final class GuestShareActivity extends Activity {
                     }
                 });
             });
+            return;
+        }
+
+        if (request == REQ_CONNECT_FOLDER && data.getData() != null) {
+            GuestShare.addLinkedFolder(getApplicationContext(), data.getData());
+            syncConnectedFolderNow();
             return;
         }
 

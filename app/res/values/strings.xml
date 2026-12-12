@@ -283,4 +283,13 @@
     <string name="share_selected_count">%1$d selected</string>
     <string name="share_clear_selection">Clear</string>
     <string name="share_loading_more">%1$d items</string>
+    <string name="share_connect_folder">Device Photos Folder (Gallery Sync)</string>
+    <string name="share_connect_folder_detail">Choose DCIM or Pictures once (no broad permission) to sync into %1$s Photos</string>
+    <string name="share_folder_connected">Connected: %1$s · Tap to sync or manage</string>
+    <string name="share_folder_actions_title">Device Photos Folder</string>
+    <string name="share_folder_sync_now">Sync New Photos Now</string>
+    <string name="share_folder_change">Change Folder</string>
+    <string name="share_folder_disconnect">Disconnect Folder</string>
+    <string name="share_folder_synced">Synced %1$d new photo(s)/video(s) to %2$s</string>
+    <string name="share_folder_up_to_date">All photos in connected folder are already synced</string>
 </resources>

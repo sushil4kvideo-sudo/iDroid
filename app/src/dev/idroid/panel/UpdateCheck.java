@@ -63,7 +63,7 @@ final class UpdateCheck {
 
     /** At a start of the app (an activity's onCreate): a newer release the user has not put off is offered. */
     static void onLaunch(Activity a) {
-        if (!"dev.idroid.panel".equals(a.getPackageName())) return;
+        if ((a.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) return;
         showOn = new java.lang.ref.WeakReference<>(a);
         if (launched) {
             showPending();

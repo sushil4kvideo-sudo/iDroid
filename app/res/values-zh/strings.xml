@@ -280,4 +280,13 @@
     <string name="share_selected_count">已选择 %1$d 项</string>
     <string name="share_clear_selection">清除</string>
     <string name="share_loading_more">共 %1$d 项</string>
+    <string name="share_connect_folder">设备照片文件夹（同步到相册）</string>
+    <string name="share_connect_folder_detail">选择一次 DCIM 或 Pictures 文件夹（无需广泛存储权限）即可同步到 %1$s 相册</string>
+    <string name="share_folder_connected">已连接：%1$s · 点按同步或管理</string>
+    <string name="share_folder_actions_title">设备照片文件夹</string>
+    <string name="share_folder_sync_now">立即同步新照片</string>
+    <string name="share_folder_change">更换文件夹</string>
+    <string name="share_folder_disconnect">断开连接</string>
+    <string name="share_folder_synced">已同步 %1$d 个新照片/视频到 %2$s</string>
+    <string name="share_folder_up_to_date">已连接的文件夹内没有新照片</string>
 </resources>

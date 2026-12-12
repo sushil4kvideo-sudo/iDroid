@@ -67,6 +67,8 @@ static NSString* const kInbox = @"/private/var/mobile/Media/iDroidInbox";
 // (Not in /var/run, which the boot makes anew: the app watches the directory.)
 static const char kHomeReady[] = "/private/var/idroid/home-ready";
 
+static BOOL importMediaInbox(void);
+
 // kHomeReady once SpringBoard says it has finished starting (written whole: the app sees it
 // appear by its name).
 static void watchHome(void) {
@@ -84,6 +86,10 @@ static void watchHome(void) {
       NSLog(@"%s: %s", kHomeReady, strerror(errno));
     else
       NSLog(@"the Home Screen is up");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC),
+                   dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      importMediaInbox();
+    });
   });
 }
 
@@ -489,22 +495,24 @@ static BOOL isVideoExtension(NSString* ext) {
          [e isEqualToString:@"3gp"] || [e isEqualToString:@"avi"];
 }
 
-static void importMediaInbox(void) {
+static BOOL importMediaInbox(void) {
   NSFileManager* fm = NSFileManager.defaultManager;
+  mkdir(kMediaInbox.fileSystemRepresentation, 0777);
   NSArray* files = [fm contentsOfDirectoryAtPath:kMediaInbox error:nil];
-  if (!files.count) return;
+  if (!files.count) return NO;
   static void* photosLib = NULL;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     photosLib = dlopen("/System/Library/Frameworks/Photos.framework/Photos", RTLD_LAZY);
   });
-  if (!photosLib) return;
+  if (!photosLib) return YES;
   Class libCls = NSClassFromString(@"PHPhotoLibrary");
   Class reqCls = NSClassFromString(@"PHAssetChangeRequest");
-  if (!libCls || !reqCls) return;
+  if (!libCls || !reqCls) return YES;
   IDroidPHPhotoLibrary* library = [(id)libCls sharedPhotoLibrary];
-  if (!library) return;
+  if (!library) return YES;
 
+  BOOL pending = NO;
   for (NSString* name in [files sortedArrayUsingSelector:@selector(compare:)]) {
     if ([name hasPrefix:@"."] || [name hasSuffix:@".part"]) continue;
     @autoreleasepool {
@@ -522,10 +530,12 @@ static void importMediaInbox(void) {
         unlink(full.fileSystemRepresentation);
         NSLog(@"Imported media into Photos: %@", name);
       } else {
+        pending = YES;
         NSLog(@"Deferred media import %@: %@", name, err.localizedDescription ?: @"unknown");
       }
     }
   }
+  return pending;
 }
 
 int main(void) {
@@ -545,10 +555,17 @@ int main(void) {
     if (fd < 0) NSLog(@"%@: %s; looking every 10 s", wake, strerror(errno));
     while (true) {
       scan();
-      importMediaInbox();
+      BOOL pendingMedia = importMediaInbox();
       char buf[64];
       if (fd < 0) sleep(10);
       else {
+        struct pollfd pfd = {fd, POLLIN, 0};
+        int pr = poll(&pfd, 1, pendingMedia ? 10000 : -1);
+        if (pr < 0) {
+          if (errno == EINTR) continue;
+          return 1;
+        }
+        if (pr == 0) continue;  // retry deferred media inbox imports
         ssize_t n = read(fd, buf, sizeof buf);
         if (n < 0 && errno != EINTR) return 1;  // launchd starts it again
         // An explicit request can only open our own app. Text never travels via the IPA inbox.

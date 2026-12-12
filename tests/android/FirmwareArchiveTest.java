@@ -92,6 +92,22 @@ public class FirmwareArchiveTest {
             if (!"pic (1).jpg".equals(uniq.getName()))
                 throw new AssertionError("Expected pic (1).jpg, got " + uniq.getName());
 
+            // Linked folder media sync helpers
+            if (!GuestShare.isSupportedGalleryMedia("IMG_1234.HEIC", "application/octet-stream"))
+                throw new AssertionError("HEIC image should be supported for gallery sync");
+            if (!GuestShare.isSupportedGalleryMedia("VID_001.mp4", "video/mp4"))
+                throw new AssertionError("MP4 video should be supported for gallery sync");
+            if (GuestShare.isSupportedGalleryMedia("notes.pdf", "application/pdf"))
+                throw new AssertionError("PDF should not be synced to gallery");
+            if (!GuestShare.isHiddenOrCacheDir(".thumbnails") || !GuestShare.isHiddenOrCacheDir("Android"))
+                throw new AssertionError("Hidden/Android cache directories should be skipped");
+            if (GuestShare.isHiddenOrCacheDir("Camera"))
+                throw new AssertionError("Camera directory should be traversed");
+            String k1 = GuestShare.mediaSyncKey("auth", "doc1", 1024, 5000);
+            String k2 = GuestShare.mediaSyncKey("auth", "doc1", 2048, 5000);
+            if (k1.equals(k2))
+                throw new AssertionError("Different file sizes should yield distinct sync keys");
+
             System.out.println("FirmwareArchive & GuestShare OK");
         } finally {
             deleteTree(tmp);

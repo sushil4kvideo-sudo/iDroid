@@ -22,7 +22,7 @@
 # run from there as the app's user (run-as may execute the app's files, the app itself may
 # not), beside the package's.
 export ANDROID_SERIAL="${ANDROID_SERIAL:-emulator-5554}"
-PKG="${IDROID_PKG:-com.aistudio.idroid.k7m2xp}"
+PKG="${IDROID_PKG:-dev.idroid.panel}"
 STAGE=/data/local/tmp/idroid
 case "${IDROID_TARGET:-shell}" in
   shell|app|local) ;;

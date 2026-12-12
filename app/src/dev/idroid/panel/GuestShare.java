@@ -16,6 +16,7 @@ import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.system.ErrnoException;
@@ -54,6 +55,12 @@ final class GuestShare {
     private static final int MAX_ITEMS = 600;
     private static final String ANDROID_FOLDER_NAME = "From Android";
     private static final String MEDIA_INBOX_REL = "Media/iDroidMediaInbox";
+    private static final String PREFS = "guest_share_prefs";
+    private static final String KEY_TREE_URIS = "linked_photo_trees";
+    private static final String KEY_SYNCED_MEDIA = "synced_media_keys";
+    private static final int MAX_TREE_DEPTH = 4;
+    private static final int MAX_SYNC_PER_RUN = 150;
+    private static final Object SYNC_LOCK = new Object();
 
     enum Category { ALL, MEDIA, FILES }
 
@@ -501,5 +508,200 @@ final class GuestShare {
             out.write(buf, 0, n);
         }
         out.flush();
+    }
+
+    // ---- Zero-permission device photo folder sync (Storage Access Framework) ----
+
+    static Intent connectPhotosFolderIntent() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        if (Build.VERSION.SDK_INT >= 26) {
+            i.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                    Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADCIM"));
+        }
+        return i;
+    }
+
+    static boolean addLinkedFolder(Context c, Uri treeUri) {
+        if (treeUri == null) return false;
+        try {
+            c.getContentResolver().takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException e) {
+            Log.w(TAG, "Cannot persist folder permission for " + treeUri, e);
+        }
+        android.content.SharedPreferences prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        Set<String> set = new HashSet<>(prefs.getStringSet(KEY_TREE_URIS, Collections.emptySet()));
+        set.add(treeUri.toString());
+        prefs.edit().putStringSet(KEY_TREE_URIS, set).apply();
+        return true;
+    }
+
+    static List<Uri> linkedFolders(Context c) {
+        Set<String> raw = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getStringSet(KEY_TREE_URIS, Collections.emptySet());
+        List<Uri> out = new ArrayList<>(raw.size());
+        for (String s : raw) {
+            if (s != null && !s.isEmpty()) out.add(Uri.parse(s));
+        }
+        return out;
+    }
+
+    static void clearLinkedFolders(Context c) {
+        for (Uri u : linkedFolders(c)) {
+            try {
+                c.getContentResolver().releasePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException ignored) { }
+        }
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_TREE_URIS)
+                .remove(KEY_SYNCED_MEDIA)
+                .apply();
+    }
+
+    static String folderLabel(Uri treeUri) {
+        if (treeUri == null) return "Storage";
+        String raw = treeUri.getLastPathSegment();
+        if (raw == null || raw.isEmpty()) return "Storage";
+        int colon = raw.indexOf(':');
+        String sub = colon >= 0 && colon + 1 < raw.length() ? raw.substring(colon + 1) : raw;
+        return sub.isEmpty() ? "Storage" : sub;
+    }
+
+    static boolean isSupportedGalleryMedia(String name, String mime) {
+        String resolved = (mime != null && !mime.isEmpty() && !"application/octet-stream".equals(mime))
+                ? mime : GuestFileProvider.mimeTypeForName(name);
+        return resolved.startsWith("image/") || resolved.startsWith("video/");
+    }
+
+    static boolean isHiddenOrCacheDir(String name) {
+        return name == null || name.isEmpty() || name.startsWith(".")
+                || "Android".equalsIgnoreCase(name)
+                || "Thumbnails".equalsIgnoreCase(name);
+    }
+
+    static String mediaSyncKey(String authority, String docId, long size, long modified) {
+        return (authority == null ? "" : authority) + "|" + (docId == null ? "" : docId) + "|" + size + "|" + modified;
+    }
+
+    static void syncLinkedFoldersAsync(Context c, Device device) {
+        Context app = c.getApplicationContext();
+        if (linkedFolders(app).isEmpty()) return;
+        new Thread(() -> {
+            try {
+                syncLinkedFolders(app, device);
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "Folder media sync failed", e);
+            }
+        }, "guest-photo-sync").start();
+    }
+
+    static SendResult syncLinkedFolders(Context c, Device device) throws IOException {
+        if (!device.ios() && device != Device.MAC) return new SendResult(0, 0);
+        List<Uri> roots = linkedFolders(c);
+        if (roots.isEmpty()) return new SendResult(0, 0);
+        synchronized (SYNC_LOCK) {
+            File userBase = GuestFileProvider.guestUserBase(c, device);
+            if (!userBase.isDirectory() && !userBase.mkdirs()) return new SendResult(0, 0);
+
+            android.content.SharedPreferences prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            Set<String> synced = new HashSet<>(prefs.getStringSet(KEY_SYNCED_MEDIA, Collections.emptySet()));
+
+            File downloadsDir = device == Device.MAC ? new File(userBase, "Pictures/" + ANDROID_FOLDER_NAME)
+                    : new File(userBase, "Media/Downloads");
+            File filesAppDir = device == Device.MAC ? null : findFilesAppTarget(userBase);
+            File mediaInboxDir = device == Device.MAC ? null : new File(userBase, MEDIA_INBOX_REL);
+            downloadsDir.mkdirs();
+            if (filesAppDir != null) filesAppDir.mkdirs();
+            if (mediaInboxDir != null) mediaInboxDir.mkdirs();
+
+            int saved = 0;
+            int mediaQueued = 0;
+            for (Uri treeUri : roots) {
+                if (saved >= MAX_SYNC_PER_RUN) break;
+                String rootDocId;
+                try {
+                    rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
+                } catch (IllegalArgumentException e) {
+                    continue;
+                }
+                int[] counts = new int[] {saved, mediaQueued};
+                syncTreeDir(c, treeUri, rootDocId, 0, synced, downloadsDir, filesAppDir, mediaInboxDir, counts);
+                saved = counts[0];
+                mediaQueued = counts[1];
+            }
+
+            if (synced.size() > 5000) {
+                Set<String> trimmed = new HashSet<>();
+                int keep = 0;
+                for (String s : synced) {
+                    trimmed.add(s);
+                    if (++keep >= 4000) break;
+                }
+                synced = trimmed;
+            }
+            prefs.edit().putStringSet(KEY_SYNCED_MEDIA, synced).apply();
+            if (mediaQueued > 0 && device.ios()) {
+                File wakeFifo = new File(new InstallJobs(device.home(c)).inbox, ".wake");
+                Installer.signalWake(wakeFifo, (byte) 'M');
+            }
+            return new SendResult(saved, mediaQueued);
+        }
+    }
+
+    private static void syncTreeDir(Context c, Uri treeUri, String docId, int depth,
+                                    Set<String> synced, File downloadsDir, File filesAppDir,
+                                    File mediaInboxDir, int[] counts) {
+        if (depth > MAX_TREE_DEPTH || counts[0] >= MAX_SYNC_PER_RUN) return;
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
+        String[] proj = new String[] {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        };
+        try (Cursor cur = c.getContentResolver().query(childrenUri, proj, null, null, null)) {
+            if (cur == null) return;
+            while (cur.moveToNext() && counts[0] < MAX_SYNC_PER_RUN) {
+                String childId = cur.getString(0);
+                String name = cur.getString(1);
+                String mime = cur.getString(2);
+                long size = cur.isNull(3) ? -1L : cur.getLong(3);
+                long mod = cur.isNull(4) ? 0L : cur.getLong(4);
+                if (childId == null || name == null) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    if (!isHiddenOrCacheDir(name)) {
+                        syncTreeDir(c, treeUri, childId, depth + 1, synced, downloadsDir, filesAppDir, mediaInboxDir, counts);
+                    }
+                    continue;
+                }
+                if (name.startsWith(".") || size == 0 || !isSupportedGalleryMedia(name, mime)) continue;
+                String key = mediaSyncKey(treeUri.getAuthority(), childId, size, mod);
+                if (synced.contains(key)) continue;
+
+                Uri itemUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
+                String resolvedMime = resolveMimeType(c, itemUri, name);
+                String cleanName = sanitizeFileName(name, resolvedMime);
+                try {
+                    File primaryDst = uniqueTarget(downloadsDir, cleanName);
+                    writeAtomicFromUri(c, itemUri, primaryDst);
+                    counts[0]++;
+                    if (filesAppDir != null) {
+                        linkOrCopy(primaryDst, uniqueTarget(filesAppDir, cleanName));
+                    }
+                    if (mediaInboxDir != null) {
+                        linkOrCopy(primaryDst, uniqueTarget(mediaInboxDir, cleanName));
+                        counts[1]++;
+                    }
+                    synced.add(key);
+                } catch (IOException | SecurityException e) {
+                    Log.w(TAG, "Skipped syncing " + name, e);
+                }
+            }
+        } catch (SecurityException | IllegalArgumentException e) {
+            Log.w(TAG, "Cannot read linked folder " + treeUri, e);
+        }
     }
 }

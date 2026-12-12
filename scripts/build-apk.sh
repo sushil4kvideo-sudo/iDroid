@@ -23,19 +23,18 @@ fi
 if [ -z "$VERSION_CODE" ]; then
   SHALLOW="$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)"
   VERSION_CODE="$(git rev-list --count HEAD 2>/dev/null || true)"
-  if [ -z "$VERSION_CODE" ] || { [ "$SHALLOW" = true ] && [ "$VERSION_CODE" -le 1 ]; }; then
+  if [ -z "$VERSION_CODE" ] || { [ "$SHALLOW" = true ] && [ "${VERSION_CODE:-0}" -le 1 ]; }; then
     if [ -n "$GITHUB_RUN_NUMBER" ]; then
       VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER))
     else
-      VERSION_CODE="$(date -u +%y%m%d%H 2>/dev/null || echo 1)"
+      VERSION_CODE="$(( ($(date -u +%s) - 1700000000) / 60 ))"
     fi
     echo "build-apk.sh: no full git history: version code $VERSION_CODE"
   fi
 fi
 rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen"
 "$BT/aapt2" compile --dir app/res -o "$O/res.zip"
-"$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml \
-  --custom-package dev.idroid.panel --java "$O/gen" \
+"$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
 javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find app/src "$O/gen" -name '*.java')
 "$BT/d8" --lib "$JAR" --min-api 26 --output "$O/dex" $(find "$O/classes" -name '*.class')
