@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.idroid.panel">
+    package="com.aistudio.idroid.k7m2xp">
     <!-- No versionCode or versionName here: scripts/build-apk.sh takes them from git. -->
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
@@ -48,7 +48,7 @@
             android:exported="false"
             android:label="@string/settings_title"
             android:theme="@style/Theme.Idroid"
-            android:taskAffinity="dev.idroid.panel.settings"
+            android:taskAffinity="com.aistudio.idroid.k7m2xp.settings"
             android:screenOrientation="portrait" />
         <activity
             android:name="dev.idroid.panel.SetupActivity"
@@ -58,7 +58,7 @@
         <!-- The logs' archives, to the app they are shared with (LogShare). -->
         <provider
             android:name="dev.idroid.panel.LogProvider"
-            android:authorities="dev.idroid.panel.logs"
+            android:authorities="com.aistudio.idroid.k7m2xp.logs"
             android:exported="false"
             android:grantUriPermissions="true" />
         <service
@@ -109,11 +109,11 @@
             android:exported="false"
             android:label="@string/share_title"
             android:theme="@style/Theme.Idroid"
-            android:taskAffinity="dev.idroid.panel.settings" />
+            android:taskAffinity="com.aistudio.idroid.k7m2xp.settings" />
         <!-- Offline guest files, photos, and videos to the app they are shared with. -->
         <provider
             android:name="dev.idroid.panel.GuestFileProvider"
-            android:authorities="dev.idroid.panel.files"
+            android:authorities="com.aistudio.idroid.k7m2xp.files"
             android:exported="false"
             android:grantUriPermissions="true" />
         <!-- Photos, videos, and files shared offline from Android into iOS / iPadOS / macOS. -->
