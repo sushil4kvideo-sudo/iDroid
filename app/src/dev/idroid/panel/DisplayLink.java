@@ -72,11 +72,18 @@ final class DisplayLink {
         if (view == owner) setFrameRate(hz);
     }
 
+    /** Propagates selected performance profile (0 balanced, 1 weak/Moto, 2 full power) to native display thread. */
+    static synchronized void performanceMode(int mode) {
+        if (LOADED) setPerformanceMode(mode);
+    }
+
     private static native void setSurface(Surface surface);
 
     private static native void setFrameRate(float hz);
 
     private static native void setAlpha(float alpha);
+
+    private static native void setPerformanceMode(int mode);
 
     private static native long frameCount();
 

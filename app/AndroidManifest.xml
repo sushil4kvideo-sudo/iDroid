@@ -29,6 +29,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:screenOrientation="unspecified"
             android:windowSoftInputMode="adjustNothing|stateHidden"
             android:supportsPictureInPicture="true"
@@ -62,6 +63,10 @@
             android:grantUriPermissions="true" />
         <service
             android:name=".DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".GuestService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <!-- IPA files shared to iDroid or opened with it: installed in iOS (Installer).

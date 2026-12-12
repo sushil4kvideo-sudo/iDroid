@@ -97,6 +97,14 @@ static int (*g_hint_report_work)(APerformanceHintSession*, int64_t);
 static APerformanceHintSession* g_hint_session;
 static int64_t g_hint_target_ns = 8333333LL;  // 120 Hz default until iOS reports its rate (g_lock)
 static int64_t g_hint_applied_ns;             // the target the session was told (listener thread)
+static int g_perf_mode = 0;                   // 0 balanced, 1 weak/Moto optimized, 2 full power
+
+static int64_t perf_target_ns(float hz) {
+  int64_t period = hz > 10.0f ? (int64_t)(1000000000.0 / hz) : 8333333LL;
+  if (g_perf_mode == 2) return (period * 60) / 100;
+  if (g_perf_mode == 1) return (period * 80) / 100;
+  return period;
+}
 
 static int64_t mono_ns(void) {
   struct timespec ts;
@@ -119,7 +127,7 @@ static void hint_init_for_tid(int32_t tid) {
   if (!g_hint_mgr || !g_hint_create || g_hint_session) return;
   APerformanceHintManager* mgr = g_hint_mgr();
   if (!mgr) return;
-  int64_t target = g_rate > 10.0f ? (int64_t)(1000000000.0 / g_rate) : g_hint_target_ns;
+  int64_t target = g_rate > 10.0f ? perf_target_ns(g_rate) : g_hint_target_ns;
   g_hint_target_ns = target;
   g_hint_session = g_hint_create(mgr, &tid, 1, target);
   if (g_hint_session) {
@@ -131,8 +139,8 @@ static void hint_init_for_tid(int32_t tid) {
 // This revision uses the Android 13+ work-duration session API and omits the
 // Android 16 workload-increase hint (APerformanceHint_notifyWorkloadIncrease).
 // The layer's frame rate goes with the next transaction where it changed (g_lock held).
-// Prefer Android 12's ASurfaceTransaction_setFrameRateWithChangeStrategy so the panel holds
-// iOS's rate (e.g. 120 Hz) even when the picture stands still; fall back to Android 11's call.
+// Use ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS (0) so LTPO Motorola pOLED panels do
+// not flicker/blackout while window.preferredDisplayModeId handles explicit mode switches.
 static void set_rate(ASurfaceTransaction* t) {
   static void (*set_strategy)(ASurfaceTransaction*, ASurfaceControl*, float, int8_t, int8_t);
   static void (*set_compat)(ASurfaceTransaction*, ASurfaceControl*, float, int8_t);
@@ -147,7 +155,7 @@ static void set_rate(ASurfaceTransaction* t) {
   if (!g_layer || g_rate == g_rate_set) return;
   if (set_strategy) {
     set_strategy(t, g_layer->control, g_rate, 0 /* ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT */,
-                 1 /* ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS */);
+                 0 /* ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS */);
     g_rate_set = g_rate;
   } else if (set_compat) {
     set_compat(t, g_layer->control, g_rate, 0 /* ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT */);
@@ -573,7 +581,7 @@ static void pin_to_perf_cores(void) {
   CPU_ZERO(&want);
   for (int i = 0; i < npol; ++i)
     if (pols[i].khz > min_khz + min_khz / 20) CPU_OR(&want, &want, &pols[i].mask);
-  if (CPU_COUNT(&want) < 4) return;
+  if (CPU_COUNT(&want) < 2) return;
   cpu_set_t cur, eff;
   if (sched_getaffinity(0, sizeof cur, &cur) != 0) return;
   CPU_AND(&eff, &want, &cur);
@@ -582,7 +590,7 @@ static void pin_to_perf_cores(void) {
 
 static void* listen_main(void* arg) {
   (void)arg;
-  setpriority(PRIO_PROCESS, 0, -8);
+  setpriority(PRIO_PROCESS, 0, g_perf_mode == 2 ? -16 : -8);
   pin_to_perf_cores();
   pthread_mutex_lock(&g_lock);
   hint_init_for_tid((int32_t)syscall(SYS_gettid));
@@ -643,6 +651,12 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
     g_layer = calloc(1, sizeof *g_layer);
     g_layer->control = control;
     g_layer->holds = 1;
+    ASurfaceTransaction* init_t = ASurfaceTransaction_create();
+    ASurfaceTransaction_setZOrder(init_t, g_layer->control, 1);
+    ASurfaceTransaction_setBufferTransparency(init_t, g_layer->control, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
+    ASurfaceTransaction_setVisibility(init_t, g_layer->control, ASURFACE_TRANSACTION_VISIBILITY_HIDE);
+    ASurfaceTransaction_apply(init_t);
+    ASurfaceTransaction_delete(init_t);
   }
   g_rate_set = 0;  // a new layer has no rate yet
   g_on_screen = 0;
@@ -667,13 +681,22 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setFrameRate(JNIEnv* en
   g_rate = hz;
   // Only recorded here: the listener applies a changed target before the next frame it
   // reports (g_hint_applied_ns), so the session's calls stay on that one thread.
-  if (hz > 10.0f) g_hint_target_ns = (int64_t)(1000000000.0 / hz);
+  if (hz > 10.0f) g_hint_target_ns = perf_target_ns(hz);
   if (g_layer && g_rate != g_rate_set) {
     ASurfaceTransaction* t = ASurfaceTransaction_create();
     set_rate(t);
     ASurfaceTransaction_apply(t);
     ASurfaceTransaction_delete(t);
   }
+  pthread_mutex_unlock(&g_lock);
+}
+
+JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setPerformanceMode(JNIEnv* env, jclass cls, jint mode) {
+  (void)env;
+  (void)cls;
+  pthread_mutex_lock(&g_lock);
+  g_perf_mode = mode;
+  if (g_rate > 10.0f) g_hint_target_ns = perf_target_ns(g_rate);
   pthread_mutex_unlock(&g_lock);
 }
 
@@ -687,11 +710,12 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setPanel(JNIEnv* env, j
   g_shown = on;
   if (g_layer) {
     ASurfaceTransaction* t = ASurfaceTransaction_create();
-    if (g_on_screen && g_width > 0 && g_height > 0) {
+    if (g_on_screen && g_frame_width > 0 && g_frame_height > 0 && g_width > 0 && g_height > 0) {
       ARect source = {0, 0, (int32_t)g_frame_width, (int32_t)g_frame_height};
       ARect dest = {g_left, g_top, g_left + g_width, g_top + g_height};
       ASurfaceTransaction_setGeometry(t, g_layer->control, &source, &dest, ANATIVEWINDOW_TRANSFORM_IDENTITY);
     }
+    ASurfaceTransaction_setZOrder(t, g_layer->control, 1);
     set_shown(t);
     ASurfaceTransaction_apply(t);
     ASurfaceTransaction_delete(t);

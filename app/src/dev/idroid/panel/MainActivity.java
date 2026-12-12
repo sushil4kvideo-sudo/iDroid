@@ -77,6 +77,8 @@ public final class MainActivity extends Activity {
         }
         BatteryLink.start(this);  // the phone's battery, for the iOS running here
         TorchLink.start(this);    // the phone's camera LED, for the iOS running here
+        GuestService.startIfEnabled(this);
+        applyPerformanceProfile();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         // The whole screen, under the system bars and around a camera cutout, as the
         // phone's own panel goes around its.
@@ -95,6 +97,13 @@ public final class MainActivity extends Activity {
         link = new PanelLink(panel, this);
         panel.setLink(link);
         if (device.ios()) homeReady = new HomeReady(this, panel);
+        boolean alreadyUp = device.ios() && HomeReady.isSince(this, 0) && Kernel.hasRunningKernel();
+        if (alreadyUp) {
+            panel.markAlreadyBooted();
+            if (!GuestQuickActions.ACTION.equals(getIntent().getAction()) && PerformanceProfile.homeOnReopen(this)) {
+                panel.requestHomeOnConnect();
+            }
+        }
         if (watch) setContentView(withWatchCase(panel));
         else if (mac) setContentView(withMacControls(panel));
         else if (device == Device.PAD) setContentView(panel.withZoomButton());
@@ -119,6 +128,23 @@ public final class MainActivity extends Activity {
         if (hasWindowFocus()) GuestClipboard.onPanelFocus(this);
         Installer.handle(this, intent);
         handleQuickActions(intent);
+        if (!GuestQuickActions.ACTION.equals(intent.getAction())
+                && !watch && !mac
+                && HomeReady.isSince(this, 0)
+                && Kernel.hasRunningKernel()
+                && PerformanceProfile.homeOnReopen(this)) {
+            panel.markAlreadyBooted();
+            panel.requestHomeOnConnect();
+        }
+    }
+
+    private void applyPerformanceProfile() {
+        PerformanceProfile.Mode mode = PerformanceProfile.current(this);
+        DisplayLink.performanceMode(mode.nativeValue);
+        if (Build.VERSION.SDK_INT >= 24) {
+            getWindow().setSustainedPerformanceMode(mode == PerformanceProfile.Mode.FULL_POWER);
+        }
+        GuestService.refreshPower(this);
     }
 
     private void handleQuickActions(android.content.Intent intent) {
@@ -433,6 +459,8 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         final android.content.Context app = getApplicationContext();
+        applyPerformanceProfile();
+        GuestService.startIfEnabled(app);
         final PanelLink startLink = link;
         final AudioLink startSound = new AudioLink();
         sound = startSound;
@@ -441,8 +469,15 @@ public final class MainActivity extends Activity {
             BootStats previous = Kernel.stats;
             Kernel.State state = Kernel.boot(app);
             BootStats current = Kernel.stats;
-            panel.observe(startLink, current, previous != current);
+            boolean freshBoot = previous != current;
+            panel.observe(startLink, current, freshBoot);
             int port = Kernel.panelPort;
+            if (!freshBoot && state == Kernel.State.RUNNING && !watch && !mac && HomeReady.isSince(app, 0)) {
+                panel.markAlreadyBooted();
+                if (PerformanceProfile.homeOnReopen(app) && !pendingQuickActions) {
+                    panel.requestHomeOnConnect();
+                }
+            }
             if (state != Kernel.State.FAILED && port > 0) {
                 startLink.start(port);
                 startSound.start(port + 1);
@@ -455,7 +490,7 @@ public final class MainActivity extends Activity {
                 panel.clearFailure();  // a first boot on its way is not the failure the last one left
                 panel.setStatus(app.getString(R.string.status_first_boot), app.getString(R.string.status_first_boot_detail));
             }
-            else if (Kernel.started())
+            else if (freshBoot)
                 panel.clearFailure();  // a new system: the failure the last boot ended with is not its own
             if (state == Kernel.State.RUNNING && Kernel.started()) watchBoot(app);
         }, "boot").start();

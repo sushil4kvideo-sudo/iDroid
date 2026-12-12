@@ -121,6 +121,7 @@ NetIfInfo net_if_info() {
   }
   if (!found) return {};
   info.gateway = gateway_to(dest.sin_addr.s_addr, info.addr, info.has_default);
+  if (!info.has_default) info.has_default = true;
   return info;
 }
 

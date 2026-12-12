@@ -197,12 +197,19 @@ public final class SettingsActivity extends Activity {
         if (Device.current(this) == Device.PHONE) {
             android.content.SharedPreferences prefs = getSharedPreferences(PhoneDisplay.PREFS, MODE_PRIVATE);
             PhoneDisplay display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, 390),
-                    prefs.getInt(PhoneDisplay.SCALE, 3));
+                    PerformanceProfile.displayScale(this));
             LinearLayout screen = group(getString(R.string.phone_display));
             row(screen, getString(R.string.phone_zoom), getString(R.string.phone_points, display.points),
                     v -> chooseDisplay(prefs, display, true));
             row(screen, getString(R.string.phone_quality), display.scale + "× · " + display.mode(),
                     v -> chooseDisplay(prefs, display, false));
+            boolean avoidCutout = PerformanceProfile.avoidCutout(this);
+            ui.switchRow(screen, getString(R.string.settings_cutout_safe),
+                    getString(avoidCutout ? R.string.settings_cutout_safe_on : R.string.settings_cutout_safe_off),
+                    avoidCutout, (button, checked) -> {
+                        PerformanceProfile.setAvoidCutout(this, checked);
+                        button.post(this::render);
+                    });
             // The default is worth knowing only while these still are; a choice just made says what it takes.
             ui.footer(screen, hint != null ? hint : getString(R.string.display_next_boot));
         }
@@ -222,6 +229,30 @@ public final class SettingsActivity extends Activity {
             row(gpu, getString(R.string.settings_turnip_mode),
                     getString(R.string.settings_turnip_detail, getString(mode.label)), v -> chooseTurnipMode(mode));
             ui.footer(gpu, Device.current(this).words(getString(R.string.display_next_boot)));
+        }
+        {
+            PerformanceProfile.Mode perf = PerformanceProfile.current(this);
+            LinearLayout perfCard = group(getString(R.string.settings_perf_heading));
+            row(perfCard, getString(R.string.settings_perf_mode),
+                    getString(perf.label) + " · " + getString(perf.detail),
+                    v -> choosePerformanceMode(perf));
+            boolean keepAlive = PerformanceProfile.keepAlive(this);
+            ui.switchRow(perfCard, getString(R.string.settings_keep_alive),
+                    getString(keepAlive ? R.string.settings_keep_alive_on : R.string.settings_keep_alive_off),
+                    keepAlive, (button, checked) -> {
+                        PerformanceProfile.setKeepAlive(this, checked);
+                        if (!checked) GuestService.stop(this);
+                        else if (Kernel.hasRunningKernel()) GuestService.startIfEnabled(this);
+                        button.post(this::render);
+                    });
+            boolean homeOnReopen = PerformanceProfile.homeOnReopen(this);
+            ui.switchRow(perfCard, getString(R.string.settings_home_reopen),
+                    getString(homeOnReopen ? R.string.settings_home_reopen_on : R.string.settings_home_reopen_off),
+                    homeOnReopen, (button, checked) -> {
+                        PerformanceProfile.setHomeOnReopen(this, checked);
+                        button.post(this::render);
+                    });
+            ui.footer(perfCard, getString(R.string.settings_perf_footer));
         }
         if (Device.current(this) == Device.PHONE) {
             // The features of the running iOS, apart from how it is shown.
@@ -252,6 +283,19 @@ public final class SettingsActivity extends Activity {
         for (int i = 0; i < modes.length; i++) labels[i] = getString(modes[i].label);
         ui.choose(getString(R.string.settings_turnip_mode), labels, current.ordinal(), which -> {
             modes[which].save(this);
+            render();
+        });
+    }
+
+    private void choosePerformanceMode(PerformanceProfile.Mode current) {
+        PerformanceProfile.Mode[] modes = PerformanceProfile.Mode.values();
+        String[] labels = new String[modes.length];
+        for (int i = 0; i < modes.length; i++) labels[i] = getString(modes[i].label);
+        ui.choose(getString(R.string.settings_perf_mode), labels, current.ordinal(), which -> {
+            PerformanceProfile.Mode chosen = modes[which];
+            PerformanceProfile.save(this, chosen);
+            DisplayLink.performanceMode(chosen.nativeValue);
+            GuestService.refreshPower(this);
             render();
         });
     }

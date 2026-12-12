@@ -65,7 +65,6 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <atomic>
 #include <condition_variable>
 #include <map>
 #include <memory>
@@ -210,6 +209,7 @@ bool g_trace = false;  // --trace: a line for each command buffer the GPU comple
 bool g_trace_draws = false;  // --trace-draws: --trace, with each render pass's fragment functions
 bool g_batch = true;  // --no-batch: the bundle's messages one a call, as before SubmitBatch
 bool g_frame_hint = true;  // --no-frame-hint: no performance hint session (frame_hint.hpp)
+int g_perf_mode = 0;  // --perf-mode: 0 balanced, 1 weak/Moto optimized, 2 full power
 
 void say(const char* fmt, ...) {
   va_list ap;
@@ -338,7 +338,7 @@ struct GpuPerf {
           }
         }
       }
-      has_p_cores = (p_cpus >= 4);
+      has_p_cores = (p_cpus >= 2);
     }
   }
 
@@ -353,6 +353,7 @@ struct GpuPerf {
   // and is no part of a frame.
   void apply_placement() {
     std::lock_guard<std::mutex> hold(lock);
+    const int render_nice = (g_perf_mode == 2) ? -16 : -8;
     if (DIR* d = opendir("/proc/self/task")) {
       while (dirent* e = readdir(d)) {
         if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
@@ -366,7 +367,7 @@ struct GpuPerf {
         if (n <= 0) continue;
         if (strncmp(comm, "reims-vgpu.wind", 15) == 0 || strncmp(comm, "m2v-submit", 10) == 0 ||
             strncmp(comm, "m2v-complete", 12) == 0)
-          boost_tid(tid, -8, true);
+          boost_tid(tid, render_nice, true);
       }
       closedir(d);
     }
@@ -438,6 +439,12 @@ class Host {
  public:
   bool start(DisplayOut* display, uint64_t surface_ram_bytes) {
     display_out_ = display;
+    frame_hint_.set_perf_mode(g_perf_mode);
+    if (display) {
+      display->set_on_showing([this] {
+        std::thread([this] { repost_last_surface(); }).detach();
+      });
+    }
     RvgMemoryRange ram_range = {};
     RvgMemoryMap ram_map = {&ram_range, 1};
     if (surface_ram_bytes) {
@@ -898,7 +905,7 @@ class Host {
   void service_loop() {
     {
       int32_t tid = static_cast<int32_t>(syscall(SYS_gettid));
-      perf_.boost_tid(tid, -8, true);
+      perf_.boost_tid(tid, g_perf_mode == 2 ? -16 : -8, true);
       perf_.apply_placement();
     }
     const uint64_t data = RGFX_CONTROL_RING_DATA_SIZE;
@@ -2958,6 +2965,7 @@ class Host {
   int32_t present(uint32_t surface, uint64_t* copied, uint64_t since_ns, uint64_t period_ns) {
     *copied = 0;
     if (!display_out_) return kIOReturnUnsupported;
+    if (surface != 0) last_surface_.store(surface);
     if (surface == 0 || !display_out_->showing()) {
       present_none(surface == 0 ? nullptr : "the app shows nothing");
       return surface == 0 ? kIOReturnSuccess : kIOReturnUnsupported;
@@ -3161,7 +3169,17 @@ class Host {
   std::map<uint64_t, bool> copies_;  // one entry per caller waiting for its own draw
   uint32_t present_ids_ = 0;
   std::map<uint64_t, uint32_t> presents_;  // the presents not yet answered: seqno -> surface
+  void repost_last_surface() {
+    uint32_t s = last_surface_.load();
+    if (!s || !display_out_ || !display_out_->showing()) return;
+    std::lock_guard<std::mutex> hold(present_lock_);
+    if (s == refused_surface_) return;
+    post_present(s);
+    display_out_->note_presented();
+  }
+
   uint32_t refused_surface_ = 0;
+  std::atomic<uint32_t> last_surface_{0};
   uint32_t shown_surface_ = 0;  // the last asked for, 0 for none
   uint64_t shown_seqno_ = 0;
   uint64_t shown_block_ = 0;    // its in-place block's offset, 0 if unknown
@@ -3281,6 +3299,8 @@ int main(int argc, char** argv) {
       g_batch = false;
     } else if (!strcmp(argv[arg], "--no-frame-hint")) {
       g_frame_hint = false;
+    } else if (!strcmp(argv[arg], "--perf-mode") && arg + 1 < argc) {
+      g_perf_mode = atoi(argv[++arg]);
     } else {
       break;
     }

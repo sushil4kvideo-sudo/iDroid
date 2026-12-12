@@ -48,11 +48,17 @@ final class Kernel {
     /** Boots iOS unless it is running already (from this or an earlier app process). */
     static synchronized State boot(Context c) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
-        if (process != null && process.isAlive()) return State.RUNNING;
-        ExitReport.finish();
         NetworkLink.start(c, home(c));
+        if (process != null && process.isAlive()) {
+            GuestService.startIfEnabled(c);
+            return State.RUNNING;
+        }
+        ExitReport.finish();
         panelPort = savedPort(c);  // of a system an earlier app process booted
-        if (panelAnswers()) return State.RUNNING;
+        if (panelAnswers()) {
+            GuestService.startIfEnabled(c);
+            return State.RUNNING;
+        }
         synchronized (bootLock) {
             killAll();  // what is left of a boot that no longer serves the panel
             ++generation;  // a watcher of the last boot's end belongs to that one, not this
@@ -81,7 +87,7 @@ final class Kernel {
             android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
             try {
                 display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, 390),
-                        prefs.getInt(PhoneDisplay.SCALE, 3)).effective(extra);
+                        PerformanceProfile.displayScale(c)).effective(extra);
             } catch (IllegalArgumentException e) {
                 return launchFailed(c, boot, "Invalid phone display option", e);
             }
@@ -132,6 +138,7 @@ final class Kernel {
             ExitReport.watch(c, process);
             panelPort = port;
             savePort(c, port);
+            GuestService.startIfEnabled(c);
             Log.i(TAG, "booted: " + ikernel);
             return State.RUNNING;
         } catch (IOException e) {
@@ -240,7 +247,15 @@ final class Kernel {
      * the switch ran) waits and then starts the new device, never the old one again, and
      * never takes the old one's last moments for the new one running.
      */
+    static boolean hasRunningKernel() {
+        Process p = process;
+        if (p != null && p.isAlive()) return true;
+        return hasKernelProc();
+    }
+
+    /** Makes the app another device: powered off cleanly and selection persisted. */
     static synchronized void switchTo(Context c, Device d) {
+        GuestService.stop(c);
         if (process == null) panelPort = savedPort(c);
         ExitReport.finish();
         killAll();
@@ -249,7 +264,7 @@ final class Kernel {
         // The processes are ending, not ended: until the old system's panel link is gone a
         // boot would take it for a running system of the new device and start nothing.
         long deadline = android.os.SystemClock.uptimeMillis() + PANEL_GONE_MS;
-        while (panelAnswers() && android.os.SystemClock.uptimeMillis() < deadline)
+        while (panelAnswersOnce(300, 1000) && android.os.SystemClock.uptimeMillis() < deadline)
             android.os.SystemClock.sleep(50);
         Device.select(c, d);
     }
@@ -270,18 +285,51 @@ final class Kernel {
         process = null;
     }
 
+    private static boolean hasKernelProc() {
+        File[] entries = new File("/proc").listFiles();
+        if (entries == null) return false;
+        int self = android.os.Process.myPid();
+        int uid = android.os.Process.myUid();
+        for (File e : entries) {
+            int pid;
+            try {
+                pid = Integer.parseInt(e.getName());
+            } catch (NumberFormatException x) {
+                continue;
+            }
+            if (pid == self) continue;
+            try {
+                if (Os.stat(e.getPath()).st_uid != uid) continue;
+                String exe = Os.readlink("/proc/" + pid + "/exe");
+                if (exe.endsWith("/libikernel.so")) return true;
+            } catch (ErrnoException x) {
+                // gone or inaccessible
+            }
+        }
+        return false;
+    }
+
     /**
-     * Does a system serve the panel link? A connection alone does not say so: another
-     * program may listen on the port (a Frida server's default is 27042, #114), and taken
-     * for a running system it left the screen black with nothing booted. A panel sends its
-     * power state, 'IDPW', to a client at once (kernel/hostlink.cpp, serve_client).
+     * Does a system serve the panel link? If libikernel.so is alive under our UID, retry briefly
+     * before declaring it unresponsive so temporary scheduling stalls on weak devices do not
+     * trigger an unwanted OS restart.
      */
     private static boolean panelAnswers() {
+        if (panelAnswersOnce(500, 1500)) return true;
+        if (!hasKernelProc()) return false;
+        for (int attempt = 0; attempt < 4; attempt++) {
+            android.os.SystemClock.sleep(250);
+            if (panelAnswersOnce(500, 1500)) return true;
+        }
+        return false;
+    }
+
+    private static boolean panelAnswersOnce(int connectMs, int readMs) {
         int port = panelPort;
         if (port <= 0) return false;
         try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress("127.0.0.1", port), 300);
-            s.setSoTimeout(1000);
+            s.connect(new InetSocketAddress("127.0.0.1", port), connectMs);
+            s.setSoTimeout(readMs);
             byte[] magic = new byte[4];
             new java.io.DataInputStream(s.getInputStream()).readFully(magic);
             return java.nio.ByteBuffer.wrap(magic).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt()

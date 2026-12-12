@@ -864,17 +864,29 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
   return host(getsockopt(fd, level, opt, gp<void>(a[3]), len));
 }
 
-// A UDP connect selects a route without sending any packets.
+// A UDP connect selects a route without sending any packets. Fall back to IPv6 for IPv6-only cellular links.
 bool ipv4_route() {
   int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return false;
-  sockaddr_in dst{};
-  dst.sin_family = AF_INET;
-  dst.sin_port = htons(80);
-  dst.sin_addr.s_addr = htonl(0xc0000201);
-  bool ok = connect(fd, reinterpret_cast<sockaddr*>(&dst), sizeof dst) == 0;
-  close(fd);
-  return ok;
+  if (fd >= 0) {
+    sockaddr_in dst{};
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(80);
+    dst.sin_addr.s_addr = htonl(0xc0000201);
+    bool ok = connect(fd, reinterpret_cast<sockaddr*>(&dst), sizeof dst) == 0;
+    close(fd);
+    if (ok) return true;
+  }
+  int fd6 = socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (fd6 >= 0) {
+    sockaddr_in6 dst6{};
+    dst6.sin6_family = AF_INET6;
+    dst6.sin6_port = htons(80);
+    inet_pton(AF_INET6, "2001:db8::1", &dst6.sin6_addr);
+    bool ok6 = connect(fd6, reinterpret_cast<sockaddr*>(&dst6), sizeof dst6) == 0;
+    close(fd6);
+    if (ok6) return true;
+  }
+  return false;
 }
 
 Sys necp_action(const uint64_t* a) {
@@ -947,11 +959,13 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
     socklen_t len = 0;
     int family = AF_UNSPEC;
   };
-  Nameserver servers[4];
+  Nameserver servers[6];
   int nservers = 0;
-  if (FILE* f = fopen("/etc/resolv.conf", "r")) {
+  auto load_resolv = [&](const char* path) {
+    FILE* f = fopen(path, "r");
+    if (!f) return;
     char line[256];
-    while (nservers < 4 && fgets(line, sizeof line, f)) {
+    while (nservers < 6 && fgets(line, sizeof line, f)) {
       char ip[96];
       if (sscanf(line, " nameserver %95s", ip) != 1) continue;
       in_addr v4{};
@@ -984,6 +998,24 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
       }
     }
     fclose(f);
+  };
+  char dns_file[path::kMax + 32];
+  snprintf(dns_file, sizeof dns_file, "%s/../dns-v4", path::root());
+  load_resolv(dns_file);
+  load_resolv("/etc/resolv.conf");
+  // Fallback public resolvers when neither Android's dns-v4 nor /etc/resolv.conf supplied one.
+  for (const char* fallback : {"1.1.1.1", "8.8.8.8"}) {
+    if (nservers >= 6) break;
+    in_addr v4{};
+    if (inet_pton(AF_INET, fallback, &v4) == 1) {
+      auto* sa = reinterpret_cast<sockaddr_in*>(&servers[nservers].addr);
+      sa->sin_family = AF_INET;
+      sa->sin_port = htons(53);
+      sa->sin_addr = v4;
+      servers[nservers].len = sizeof(sockaddr_in);
+      servers[nservers].family = AF_INET;
+      ++nservers;
+    }
   }
   if (nservers == 0) return;
 
@@ -1133,38 +1165,82 @@ void net_lo_closed(int port) {
   if (port >= 0 && lo_name(static_cast<uint32_t>(port), &un, &len, dir) && lo_stale(un, len)) unlink(un.sun_path);
 }
 
-// The static NDK resolver cannot query this phone's DNS. Use Android's resolver
-// socket for AF_INET / SOCK_STREAM results, with the app's default network,
-// falling back to /etc/resolv.conf UDP DNS queries on standard Linux hosts.
+// Resolve IPv4 addresses via (1) the Android app's ConnectivityManager/Network DNS bridge,
+// (2) /dev/socket/dnsproxyd, and (3) direct UDP DNS queries using dns-v4 / /etc/resolv.conf.
 Sys resolve4(const uint64_t* a) {
   if (!a[5] || a[5] > 254) return Sys::fail(d::EINVAL_);
   if (!vm::range_in_guest(a[4], a[5]) || !vm::range_in_guest(a[3], sizeof(size_t)))
     return Sys::fail(d::EFAULT_);
-  const char* name = gp<char>(a[4]);
-  for (size_t i = 0; i < a[5]; ++i)
-    if (static_cast<unsigned char>(name[i]) <= ' ' || name[i] == '"' || name[i] == '\\')
+  const char* raw_name = gp<char>(a[4]);
+  size_t host_len = a[5];
+  for (size_t i = 0; i < host_len; ++i)
+    if (static_cast<unsigned char>(raw_name[i]) <= ' ' || raw_name[i] == '"' || raw_name[i] == '\\')
       return Sys::fail(d::EINVAL_);
+  while (host_len && raw_name[host_len - 1] == '.') --host_len;
   auto* len = gp<size_t>(a[3]);
   size_t cap = *len;
   *len = 0;
-  if (!cap) return Sys::ok();
+  if (!cap || !host_len || host_len > 253) return Sys::ok();
   if (!vm::range_in_guest(a[2], cap)) return Sys::fail(d::EFAULT_);
+
+  char host[256];
+  memcpy(host, raw_name, host_len);
+  host[host_len] = 0;
+  in_addr literal{};
+  if (cap >= 4 && inet_pton(AF_INET, host, &literal) == 1) {
+    memcpy(gp<uint8_t>(a[2]), &literal, 4);
+    *len = 4;
+    return Sys::ok();
+  }
+
+  // 1) App DNS bridge: uses ConnectivityManager active network, honors 464XLAT, Private DNS & VPNs.
+  {
+    int bfd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (bfd >= 0) {
+      timeval tv{4, 0};
+      setsockopt(bfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+      setsockopt(bfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+      sockaddr_un bsa{};
+      bsa.sun_family = AF_UNIX;
+      int blen = snprintf(bsa.sun_path + 1, sizeof bsa.sun_path - 1, "dev.idroid.panel.dns.%u",
+                          static_cast<unsigned>(getuid()));
+      socklen_t salen = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + 1 + blen);
+      char line[258];
+      memcpy(line, host, host_len);
+      line[host_len] = '\n';
+      if (connect(bfd, reinterpret_cast<sockaddr*>(&bsa), salen) == 0 &&
+          send(bfd, line, host_len + 1, MSG_NOSIGNAL) == static_cast<ssize_t>(host_len + 1)) {
+        uint32_t net_count = 0;
+        if (recv(bfd, &net_count, sizeof net_count, MSG_WAITALL) == sizeof net_count) {
+          uint32_t count = ntohl(net_count);
+          for (uint32_t i = 0; i < count && i < 16; ++i) {
+            uint8_t addr4[4];
+            if (recv(bfd, addr4, 4, MSG_WAITALL) != 4) break;
+            if (*len + 4 <= cap) {
+              memcpy(gp<uint8_t>(a[2]) + *len, addr4, 4);
+              *len += 4;
+            }
+          }
+        }
+      }
+      close(bfd);
+    }
+  }
+  if (*len > 0) return Sys::ok();
+
+  // 2) Android netd dnsproxyd fallback (strip trailing dot so strict netd parsers succeed).
   int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return Sys::fail(d::err(errno));
-  timeval tv{5, 0};
-  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-  sockaddr_un server{AF_UNIX, "/dev/socket/dnsproxyd"};
-  char query[320];
-  int n = snprintf(query, sizeof query, "getaddrinfo %.*s ^ 0 2 1 6 0", int(a[5]), name) + 1;
-  char status[4];
-  bool used_android_dns = false;
-  if (connect(fd, reinterpret_cast<sockaddr*>(&server), sizeof server) == 0) {
-    used_android_dns = true;
-    if (send(fd, query, n, MSG_NOSIGNAL) == n && recv(fd, status, 4, MSG_WAITALL) == 4 &&
+  if (fd >= 0) {
+    timeval tv{5, 0};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    sockaddr_un server{AF_UNIX, "/dev/socket/dnsproxyd"};
+    char query[320];
+    int n = snprintf(query, sizeof query, "getaddrinfo %s ^ 0 2 1 6 0", host) + 1;
+    char status[4];
+    if (connect(fd, reinterpret_cast<sockaddr*>(&server), sizeof server) == 0 &&
+        send(fd, query, n, MSG_NOSIGNAL) == n && recv(fd, status, 4, MSG_WAITALL) == 4 &&
         !memcmp(status, "222", 4)) {
-      // Presence, flags, family, type, protocol and address length are big-endian.
-      // The sockaddr itself is native. No canonical name was requested.
       uint32_t present;
       struct Result { uint32_t header[5]; sockaddr_in addr; uint32_t canon_len; } result;
       static_assert(sizeof(Result) == 40);
@@ -1176,10 +1252,12 @@ Sys resolve4(const uint64_t* a) {
         *len += 4;
       }
     }
+    close(fd);
   }
-  close(fd);
-  if (!used_android_dns) {
-    resolve4_linux_dns(name, a[5], gp<uint8_t>(a[2]), cap, len);
+
+  // 3) Direct UDP DNS fallback against active Android DNS servers / /etc/resolv.conf / 1.1.1.1.
+  if (*len == 0) {
+    resolve4_linux_dns(host, host_len, gp<uint8_t>(a[2]), cap, len);
   }
   return Sys::ok();
 }

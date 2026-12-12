@@ -83,6 +83,11 @@ class FrameHint {
     loaded_ = true;
   }
 
+  void set_perf_mode(int mode) {
+    std::lock_guard<std::mutex> hold(lock_);
+    perf_mode_ = mode;
+  }
+
   // A frame the window drew, `actual_ns` after the compositor's swap, against a refresh of
   // `period_ns`. Nothing for a time of none, or a frame that took a second or more (a guest
   // that stood still, not a frame).
@@ -93,7 +98,9 @@ class FrameHint {
     const int64_t now = seams_.now();
     if (threads_at_ < 0 || now - threads_at_ >= kThreadRefreshNs) update_threads(now);
     if (!session_) return;
-    const int64_t effective_target = (period_ns * 3) / 4;
+    const int64_t effective_target = perf_mode_ == 2 ? (period_ns * 60) / 100
+                                   : perf_mode_ == 1 ? (period_ns * 78) / 100
+                                                     : (period_ns * 3) / 4;
     if (effective_target != target_ns_ && seams_.update_target(session_, effective_target) == 0)
       target_ns_ = effective_target;
     int64_t reported_ns = actual_ns;
@@ -105,6 +112,7 @@ class FrameHint {
   }
 
  private:
+  int perf_mode_ = 0;
   static constexpr int64_t kSecondNs = 1000000000;
   static constexpr int64_t kThreadRefreshNs = 2 * kSecondNs;
   static constexpr int64_t kIdleGapNs = 250000000;

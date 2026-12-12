@@ -122,6 +122,14 @@ final class Gpu {
                 cmd.addAll(driver(c, turnip));
                 List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
                 if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
+                PerformanceProfile.Mode perfMode = PerformanceProfile.current(c);
+                if (!flags.contains("--surface-ram")) {
+                    Collections.addAll(cmd, "--surface-ram",
+                            String.valueOf(PerformanceProfile.surfaceRamMib(c, perfMode)));
+                }
+                if (!flags.contains("--perf-mode")) {
+                    Collections.addAll(cmd, "--perf-mode", String.valueOf(perfMode.nativeValue));
+                }
                 // The pictures are the guest's panel (--mode): the app lays the panel out by
                 // them, and the identity says what the guest was told to draw. A watch's stay the
                 // iPhone's, as its case is sized from the watch's own (PanelView, WatchCase).
@@ -379,27 +387,25 @@ final class Gpu {
         // PanelView caps only its own window and layer requests at 60 Hz while saver
         // is on, and lets them back to the guest's rate when saver goes off. While
         // saver is on the guest may pace above the 60 Hz panel until saver turns off.
-        float allowed = allowedRate(c, false);
-        if (allowed >= 10) Collections.addAll(o, "--refresh", String.valueOf(Math.round(allowed)));
+        PerformanceProfile.Mode perfMode = PerformanceProfile.current(c);
+        int refresh = PerformanceProfile.bootRefreshHz(c, perfMode, allowedRate(c, false));
+        if (refresh >= 10) Collections.addAll(o, "--refresh", String.valueOf(refresh));
         return o;
     }
 
     /**
      * The rate the default display may refresh at: the highest mode at its current
      * resolution at or under the peak the system allows (`saver`: capped at 60 Hz,
-     * which battery saver holds the panel to while it is on). 0 with no display.
-     * `peak_refresh_rate` is a per-user System setting, read for this app's user,
-     * and unset there is no known cap.
+     * unless Full Power mode is selected). 0 with no display.
      */
     static float allowedRate(Context c, boolean saver) {
         float allowed = 0;
         Display d = c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
         if (d == null) return 0;
+        if (PerformanceProfile.current(c) == PerformanceProfile.Mode.FULL_POWER) saver = false;
         float peak = Settings.System.getFloat(c.getContentResolver(), "peak_refresh_rate", 0);
         if (saver) peak = Math.min(peak == 0 ? 60 : peak, 60);
         float active = d.getMode().getRefreshRate();
-        // No known cap (no setting): keep the fastest mode at this resolution, as
-        // before. With a cap but no mode fitting under it, clamp to the cap.
         for (Display.Mode m : d.getSupportedModes())
             if (m.getPhysicalWidth() == d.getMode().getPhysicalWidth()
                     && m.getPhysicalHeight() == d.getMode().getPhysicalHeight()

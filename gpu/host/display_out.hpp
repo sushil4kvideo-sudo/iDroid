@@ -26,6 +26,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -55,6 +56,11 @@ class DisplayOut {
   bool showing() {
     std::lock_guard<std::mutex> hold(lock_);
     return link_ >= 0 && showing_ && !retired_;
+  }
+
+  void set_on_showing(std::function<void()> cb) {
+    std::lock_guard<std::mutex> hold(lock_);
+    on_showing_ = std::move(cb);
   }
 
   // A second's count, for the log: frames sent, and since the start.
@@ -256,25 +262,31 @@ class DisplayOut {
           if (n > 0) say_("the display: incomplete release packet");
           break;
         }
-        std::lock_guard<std::mutex> hold(lock_);
-        if (released) {
-          auto it = held_.find(p.a);
-          if (it != held_.end()) {
-            AImage_deleteAsync(it->second, fence);
-            fence = -1;
-            held_.erase(it);
-            image_released_.notify_one();
-            ++released_;
+        std::function<void()> notify_showing;
+        {
+          std::lock_guard<std::mutex> hold(lock_);
+          if (released) {
+            auto it = held_.find(p.a);
+            if (it != held_.end()) {
+              AImage_deleteAsync(it->second, fence);
+              fence = -1;
+              held_.erase(it);
+              image_released_.notify_one();
+              ++released_;
+            }
+          } else if (p.magic == kDisplayShowing) {
+            // Older APKs can acknowledge a buffer while SurfaceFlinger still uses it.
+            const bool compatible = p.c == kDisplayVersion;
+            const bool showing = compatible && p.a != 0;
+            const bool became_visible = showing && !showing_;
+            if (showing != showing_) say_("the display: the app %s", showing ? "shows it" : "has no surface");
+            // Losing the layer does not release submitted images. The app can still acknowledge them.
+            release_fences_ = compatible && p.b != 0;
+            showing_ = showing;
+            if (became_visible && on_showing_) notify_showing = on_showing_;
           }
-        } else if (p.magic == kDisplayShowing) {
-          // Older APKs can acknowledge a buffer while SurfaceFlinger still uses it.
-          const bool compatible = p.c == kDisplayVersion;
-          const bool showing = compatible && p.a != 0;
-          if (showing != showing_) say_("the display: the app %s", showing ? "shows it" : "has no surface");
-          // Losing the layer does not release submitted images. The app can still acknowledge them.
-          release_fences_ = compatible && p.b != 0;
-          showing_ = showing;
         }
+        if (notify_showing) notify_showing();
         if (fence >= 0) close(fence);
       }
       // Wake any producer send before taking its lock and closing the link.
@@ -328,6 +340,7 @@ class DisplayOut {
   bool showing_ = false;
   bool release_fences_ = false;
   bool retired_ = false;
+  std::function<void()> on_showing_;
   std::set<uint64_t> sent_;          // the buffers this link's app knows
   std::map<uint32_t, AImage*> held_;  // the frames the app has, by sequence
   uint32_t seq_ = 0;
