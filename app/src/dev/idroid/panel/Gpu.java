@@ -32,7 +32,9 @@ import java.util.zip.ZipFile;
 final class Gpu {
     private static final String TAG = "iDroid";
     /** The host's socket, in the abstract namespace: this app's processes alone may connect. */
-    private static final String SOCKET = "@dev.idroid.panel.gpu";
+    private static String socket(Context c) {
+        return "@" + c.getPackageName() + ".gpu";
+    }
     /** The Metal bundle: the phone's, the watch's, and macOS's (Contents/MacOS layout). */
     private static final String BUNDLE = "assets/gpu/reims-graphics.bundle/";
     private static final String WATCH_BUNDLE = "assets/gpu-watch/reims-graphics.bundle/";
@@ -143,11 +145,12 @@ final class Gpu {
                     if (panel != null)
                         Collections.addAll(cmd, "--mode", panel[0] + "x" + panel[1]);
                 }
-                Collections.addAll(cmd, "--display", libs + "/libidroidrelay.so", SOCKET);
+                String sock = socket(c);
+                Collections.addAll(cmd, "--display", libs + "/libidroidrelay.so", sock);
                 long from = log.length();
                 Process p = launch(cmd, dir, log, small);
                 // It listens once it has its device: a moment where there is one.
-                if (listens(p, log, from, SOCKET)) {
+                if (listens(p, log, from, sock)) {
                     Log.i(TAG, "the GPU's host is up (" + (turnip ? "Turnip" : "the device's driver")
                             + (small ? ", for the apps alone" : "") + ")");
                     remember(c, home, turnip);
@@ -191,10 +194,11 @@ final class Gpu {
                 List<String> cmd = new ArrayList<>();
                 cmd.add(host.getPath());
                 cmd.addAll(driver(c, turnip));
-                Collections.addAll(cmd, "-v", SOCKET + "-probe");
+                String probeSock = socket(c) + "-probe";
+                Collections.addAll(cmd, "-v", probeSock);
                 long from = log.length();
                 Process p = launch(cmd, dir, log, pass == 1);
-                boolean up = listens(p, log, from, SOCKET + "-probe");
+                boolean up = listens(p, log, from, probeSock);
                 boolean ended = end(p);
                 if (up) {
                     remember(c, home, turnip);
@@ -361,7 +365,7 @@ final class Gpu {
     /** What scripts/boot-gpu.sh gives ikernel, and why, is said there. */
     private static List<String> options(Context c, File home) {
         List<String> o = new ArrayList<>();
-        Collections.addAll(o, "--gpu", SOCKET);
+        Collections.addAll(o, "--gpu", socket(c));
         // cameracaptured is off the GPU only with no ISP provider: with one, its Metal
         // device is what preview draws through, and excluding it crash-loops the daemon
         // ('Output can't be nil'). The retry cost of its refused pipelines (hundreds of

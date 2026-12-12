@@ -137,10 +137,23 @@
     <string name="pad_zoom_guest">Use two fingers in iPadOS</string>
     <string name="pad_zoom_panel">Use two fingers to zoom the iPad screen</string>
 
-    <string name="local_open">Open local IPSW</string>
-    <string name="local_install">Preparing from local IPSW</string>
-    <string name="local_cancel">Cancel preparation</string>
-    <string name="local_hint">Select the original iPhone 14 IPSW from local storage. Small Apple key requests may still be needed.</string>
+    <string name="local_open">Import OS from storage</string>
+    <string name="local_install">Preparing from local OS archive</string>
+    <string name="local_cancel">Cancel</string>
+    <string name="local_hint">Select an iDroid OS backup (.ipsw) or official IPSW from device storage to install without redownloading.</string>
+    <string name="firmware_export">Save OS to storage</string>
+    <string name="firmware_export_detail">Save downloaded OS archive (.ipsw) to device storage for offline reuse</string>
+    <string name="firmware_export_running">Saving OS archive to storage</string>
+    <string name="firmware_export_done">OS archive saved to device storage</string>
+    <string name="firmware_export_failed">Could not save OS archive: %1$s</string>
+    <string name="firmware_export_need_download_title">Download and save OS?</string>
+    <string name="firmware_export_need_download_body">The downloaded %1$s files were removed after setup to save space. Download them cleanly from Apple and save an offline archive to storage?</string>
+    <string name="firmware_export_need_download_ok">Download &amp; Save</string>
+    <string name="firmware_import_running">Importing OS from storage</string>
+    <string name="firmware_import_failed">Could not import OS archive: %1$s</string>
+    <string name="firmware_import_done">OS archive imported</string>
+    <string name="firmware_keep_after_install">Keep OS files after install</string>
+    <string name="firmware_keep_after_install_detail">Keep downloaded images cached so you can save or reinstall offline</string>
 
 
     <!-- The settings (SettingsActivity), from a long press on the app's icon. -->
@@ -234,4 +247,40 @@
     <string name="exit_launch">Kernel launch failed</string>
     <string name="exit_status">Guest exited after %1$d s (status %2$d)\nLast log category (may be unrelated) — %3$s</string>
     <string-array name="exit_categories"><item>unknown</item><item>guest breakpoint</item><item>panic</item><item>abort</item><item>exit</item></string-array>
+
+    <!-- OS storage backup & offline file/media sharing -->
+    <string name="settings_os_storage">OS Storage &amp; Backup</string>
+    <string name="settings_os_export">Save OS to storage</string>
+    <string name="settings_os_export_ready">Export cached %1$s (%2$s) offline</string>
+    <string name="settings_os_export_download">Download &amp; save %1$s (%2$s) to device storage</string>
+    <string name="settings_os_import">Import OS from storage</string>
+    <string name="settings_os_import_detail">Install or restore from a saved .ipsw / official IPSW offline</string>
+    <string name="settings_os_import_exists_title">OS already installed</string>
+    <string name="settings_os_import_exists_body">An OS is already prepared on this device. Reinstall from this archive (replaces guest data) or copy images to local cache only?</string>
+    <string name="settings_os_import_reinstall">Reinstall OS</string>
+    <string name="settings_os_import_cache_only">Cache images only</string>
+    <string name="settings_os_import_stop_guest">Stop the running OS before reinstalling from storage.</string>
+
+    <string name="share_title">Share Files &amp; Media</string>
+    <string name="share_detail">Send or receive photos, videos, and files with %1$s offline</string>
+    <string name="share_send_media">Send Photos &amp; Videos to iOS</string>
+    <string name="share_send_files">Send Files to iOS</string>
+    <string name="share_filter_all">All</string>
+    <string name="share_filter_media">Photos &amp; Videos</string>
+    <string name="share_filter_files">Files</string>
+    <string name="share_from_guest_heading">From %1$s (tap to save or share offline)</string>
+    <string name="share_empty">No photos, videos, or user files found inside %1$s yet.\n\nItems in %1$s Photos, Downloads, or On My %2$s (Files app) will appear here for offline sharing.</string>
+    <string name="share_scanning">Scanning %1$s storage…</string>
+    <string name="share_save_device">Save to Android</string>
+    <string name="share_save_as">Save as…</string>
+    <string name="share_offline_send">Share offline</string>
+    <string name="share_send_to_ios_label">Send to iOS</string>
+    <string name="share_sent_to_ios">Saved %1$d item(s) to iOS Downloads &amp; Files (%2$d added to Photos)</string>
+    <string name="share_sent_to_ios_files">Saved %1$d item(s) to iOS Downloads &amp; Files</string>
+    <string name="share_saved_to_android">Saved %1$s to Android storage</string>
+    <string name="share_failed">Transfer failed: %1$s</string>
+    <string name="share_no_target_os">Select iOS, iPadOS, or macOS first.</string>
+    <string name="share_selected_count">%1$d selected</string>
+    <string name="share_clear_selection">Clear</string>
+    <string name="share_loading_more">%1$d items</string>
 </resources>

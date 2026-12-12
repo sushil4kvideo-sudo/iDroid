@@ -19,6 +19,7 @@ final class PerformanceProfile {
     private static final String KEY_KEEP_ALIVE = "keep_alive";
     private static final String KEY_HOME_REOPEN = "home_on_reopen";
     private static final String KEY_AVOID_CUTOUT = "avoid_cutout";
+    private static final String KEY_KEEP_FIRMWARE = "keep_downloaded_os";
 
     enum Mode {
         BALANCED(0, R.string.settings_perf_balanced, R.string.settings_perf_balanced_detail),
@@ -100,6 +101,14 @@ final class PerformanceProfile {
 
     static void setAvoidCutout(Context c, boolean enabled) {
         prefs(c).edit().putBoolean(KEY_AVOID_CUTOUT, enabled).apply();
+    }
+
+    static boolean keepDownloadedOs(Context c) {
+        return prefs(c).getBoolean(KEY_KEEP_FIRMWARE, false);
+    }
+
+    static void setKeepDownloadedOs(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean(KEY_KEEP_FIRMWARE, enabled).apply();
     }
 
     /** Effective display backing scale (2x or 3x): weak/Moto G96 mode defaults to 2x unless overridden. */

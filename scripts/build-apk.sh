@@ -21,12 +21,21 @@ if [ -z "$VERSION_NAME" ]; then
   [ -n "$VERSION_NAME" ] || { VERSION_NAME=0.0-unknown; echo "build-apk.sh: no git tag: version $VERSION_NAME"; }
 fi
 if [ -z "$VERSION_CODE" ]; then
-  VERSION_CODE="$(git rev-list --count HEAD 2>/dev/null)"
-  [ -n "$VERSION_CODE" ] || { VERSION_CODE=1; echo "build-apk.sh: no git history: version code 1"; }
+  SHALLOW="$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)"
+  VERSION_CODE="$(git rev-list --count HEAD 2>/dev/null || true)"
+  if [ -z "$VERSION_CODE" ] || { [ "$SHALLOW" = true ] && [ "$VERSION_CODE" -le 1 ]; }; then
+    if [ -n "$GITHUB_RUN_NUMBER" ]; then
+      VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER))
+    else
+      VERSION_CODE="$(date -u +%y%m%d%H 2>/dev/null || echo 1)"
+    fi
+    echo "build-apk.sh: no full git history: version code $VERSION_CODE"
+  fi
 fi
 rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen"
 "$BT/aapt2" compile --dir app/res -o "$O/res.zip"
-"$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
+"$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml \
+  --custom-package dev.idroid.panel --java "$O/gen" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
 javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find app/src "$O/gen" -name '*.java')
 "$BT/d8" --lib "$JAR" --min-api 26 --output "$O/dex" $(find "$O/classes" -name '*.class')
@@ -148,9 +157,28 @@ mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 (cd "$O" && zip -q base.apk assets/LICENSE)
 "$BT/zipalign" -f 4 "$O/base.apk" "$O/aligned.apk"
 # One signing key for every build, so a new build installs over the last one.
-KS=build/debug.keystore
-[ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug -keyalg RSA \
-  -keysize 2048 -validity 10000 -dname "CN=iDroid debug" >/dev/null 2>&1
-"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$O/idroid.apk" "$O/aligned.apk"
+KS_PASS="${IDROID_KEYSTORE_PASS:-android}"
+KEY_PASS="${IDROID_KEY_PASS:-$KS_PASS}"
+if [ -n "${IDROID_KEYSTORE:-}" ] && [ -f "$IDROID_KEYSTORE" ]; then
+  KS="$IDROID_KEYSTORE"
+elif [ -n "${IDROID_KEYSTORE_B64:-}" ]; then
+  KS="$O/ci.keystore"
+  printf '%s' "$IDROID_KEYSTORE_B64" | base64 -d > "$KS"
+elif [ -f build/debug.keystore ]; then
+  KS=build/debug.keystore
+elif [ -n "${HOME:-}" ] && [ -f "$HOME/.android/idroid-debug.keystore" ]; then
+  KS="$HOME/.android/idroid-debug.keystore"
+else
+  if [ -n "${HOME:-}" ] && mkdir -p "$HOME/.android" 2>/dev/null && [ -w "$HOME/.android" ] && [ -z "${CI:-}" ]; then
+    KS="$HOME/.android/idroid-debug.keystore"
+  else
+    KS=build/debug.keystore
+  fi
+  keytool -genkeypair -keystore "$KS" -storepass "$KS_PASS" -keypass "$KEY_PASS" -alias "${IDROID_KEYSTORE_ALIAS:-debug}" -keyalg RSA \
+    -keysize 2048 -validity 10000 -dname "CN=iDroid debug" >/dev/null 2>&1
+fi
+SIGN_ARGS=""
+[ -n "${IDROID_KEYSTORE_ALIAS:-}" ] && SIGN_ARGS="--ks-key-alias $IDROID_KEYSTORE_ALIAS"
+"$BT/apksigner" sign --ks "$KS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" $SIGN_ARGS --out "$O/idroid.apk" "$O/aligned.apk"
 ls -l "$O/idroid.apk"
 echo "build-apk.sh: version $VERSION_NAME ($VERSION_CODE)"

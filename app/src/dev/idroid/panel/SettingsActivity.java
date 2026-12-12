@@ -39,15 +39,29 @@ public final class SettingsActivity extends Activity {
     private TextView back, title;
     private LinearLayout body;
     private ScrollView scroll;
-    private TextView updateDetail, logsDetail;
+    private TextView updateDetail, logsDetail, osExportDetail, osImportDetail;
     private final BootDiagnostics diagnostics = new BootDiagnostics();
+    private final android.os.Handler refreshHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable refreshTick = new Runnable() {
+        @Override
+        public void run() {
+            updateOsStorageRows();
+            if (DownloadService.running()) refreshHandler.postDelayed(this, 800);
+        }
+    };
+
+    private static final int REQ_EXPORT_OS = 43;
+    private static final int REQ_DOWNLOAD_EXPORT_OS = 44;
+    private static final int REQ_IMPORT_OS = 45;
 
     @Override protected void onStart() {
         super.onStart();
         diagnostics.resume();
+        if (DownloadService.running()) refreshHandler.postDelayed(refreshTick, 500);
     }
 
     @Override protected void onStop() {
+        refreshHandler.removeCallbacks(refreshTick);
         diagnostics.pause();
         super.onStop();
     }
@@ -57,6 +71,17 @@ public final class SettingsActivity extends Activity {
     protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
         InstallActivity.picked(this, request, result, data);
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        android.net.Uri uri = data.getData();
+        if (request == REQ_EXPORT_OS) {
+            DownloadService.startExport(this, uri);
+            refreshHandler.postDelayed(refreshTick, 200);
+        } else if (request == REQ_DOWNLOAD_EXPORT_OS) {
+            DownloadService.startDownloadAndExport(this, uri);
+            refreshHandler.postDelayed(refreshTick, 200);
+        } else if (request == REQ_IMPORT_OS) {
+            onImportPicked(uri);
+        }
     }
 
     @Override
@@ -145,7 +170,7 @@ public final class SettingsActivity extends Activity {
 
     private void render() {
         body.removeAllViews();
-        updateDetail = logsDetail = null;
+        updateDetail = logsDetail = osExportDetail = osImportDetail = null;
         switch (page) {
             case MAIN: main(); break;
             case ABOUT: about(); break;
@@ -254,17 +279,35 @@ public final class SettingsActivity extends Activity {
                     });
             ui.footer(perfCard, getString(R.string.settings_perf_footer));
         }
-        if (Device.current(this) == Device.PHONE) {
-            // The features of the running iOS, apart from how it is shown.
+        {
+            LinearLayout osCard = group(getString(R.string.settings_os_storage));
+            osExportDetail = row(osCard, getString(R.string.settings_os_export), "", v -> startOsExport());
+            osImportDetail = row(osCard, getString(R.string.settings_os_import),
+                    getString(R.string.settings_os_import_detail), v -> startOsImport());
+            boolean keepOs = PerformanceProfile.keepDownloadedOs(this);
+            ui.switchRow(osCard, getString(R.string.firmware_keep_after_install),
+                    getString(R.string.firmware_keep_after_install_detail), keepOs, (button, checked) -> {
+                        PerformanceProfile.setKeepDownloadedOs(this, checked);
+                        button.post(this::render);
+                    });
+            updateOsStorageRows();
+        }
+        if (current.ios() || current == Device.MAC) {
+            // Guest controls and offline file/media sharing.
             LinearLayout guest = group(null);
-            row(guest, getString(R.string.nav_title), getString(R.string.nav_detail), v -> {
-                startActivity(new android.content.Intent(this, MainActivity.class)
-                        .setAction(GuestQuickActions.ACTION)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                                | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
-            });
-            row(guest, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
+            row(guest, getString(R.string.share_title),
+                    getString(R.string.share_detail, current.system),
+                    v -> startActivity(new android.content.Intent(this, GuestShareActivity.class)));
+            if (current == Device.PHONE) {
+                row(guest, getString(R.string.nav_title), getString(R.string.nav_detail), v -> {
+                    startActivity(new android.content.Intent(this, MainActivity.class)
+                            .setAction(GuestQuickActions.ACTION)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                    | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                    | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                });
+                row(guest, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
+            }
         }
         g = group(null);
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
@@ -298,6 +341,102 @@ public final class SettingsActivity extends Activity {
             GuestService.refreshPower(this);
             render();
         });
+    }
+
+    private void updateOsStorageRows() {
+        if (osExportDetail == null || osImportDetail == null) return;
+        Device d = Device.current(this);
+        if (DownloadService.exporting()) {
+            long total = Math.max(1L, FirmwareArchive.exportStatus.total > 0
+                    ? FirmwareArchive.exportStatus.total : FirmwareArchive.exportTotalBytes(this, d));
+            osExportDetail.setText(getString(R.string.firmware_export_running) + " · "
+                    + Setup.bytes(FirmwareArchive.exportStatus.done) + " / " + Setup.bytes(total));
+            osExportDetail.setTextColor(GREEN);
+        } else if (FirmwareArchive.hasCompleteImages(this, d)) {
+            osExportDetail.setText(getString(R.string.settings_os_export_ready,
+                    d.system + " " + d.version, Setup.bytes(FirmwareArchive.exportTotalBytes(this, d))));
+            osExportDetail.setTextColor(GREY);
+        } else {
+            osExportDetail.setText(getString(R.string.settings_os_export_download,
+                    d.system + " " + d.version, Setup.bytes(d.downloadTotal())));
+            osExportDetail.setTextColor(GREY);
+        }
+        if (DownloadService.importing()) {
+            long total = Math.max(1L, FirmwareArchive.importStatus.total > 0
+                    ? FirmwareArchive.importStatus.total : d.downloadTotal());
+            osImportDetail.setText(getString(R.string.firmware_import_running) + " · "
+                    + Setup.bytes(FirmwareArchive.importStatus.done) + " / " + Setup.bytes(total));
+            osImportDetail.setTextColor(GREEN);
+        } else {
+            osImportDetail.setText(R.string.settings_os_import_detail);
+            osImportDetail.setTextColor(GREY);
+        }
+    }
+
+    private void startOsExport() {
+        if (DownloadService.running()) {
+            android.widget.Toast.makeText(this, R.string.settings_device_busy, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        Device d = Device.current(this);
+        if (FirmwareArchive.hasCompleteImages(this, d)) {
+            openCreateArchivePicker(d, REQ_EXPORT_OS);
+            return;
+        }
+        new android.app.AlertDialog.Builder(this, R.style.Idroid_Dialog)
+                .setTitle(R.string.firmware_export_need_download_title)
+                .setMessage(getString(R.string.firmware_export_need_download_body, d.system + " " + d.version))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.firmware_export_need_download_ok,
+                        (dialog, which) -> openCreateArchivePicker(d, REQ_DOWNLOAD_EXPORT_OS))
+                .show();
+    }
+
+    private void openCreateArchivePicker(Device d, int requestCode) {
+        android.content.Intent create = new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                .setType("application/octet-stream")
+                .putExtra(android.content.Intent.EXTRA_TITLE, FirmwareArchive.suggestedFileName(d));
+        startActivityForResult(create, requestCode);
+    }
+
+    private void startOsImport() {
+        if (DownloadService.running()) {
+            android.widget.Toast.makeText(this, R.string.settings_device_busy, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.content.Intent pick = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(pick, REQ_IMPORT_OS);
+    }
+
+    private void onImportPicked(android.net.Uri uri) {
+        if (!Kernel.hasFirmware(this)) {
+            DownloadService.startImport(this, uri, true, false);
+            refreshHandler.postDelayed(refreshTick, 200);
+            startActivity(new android.content.Intent(this, SetupActivity.class));
+            return;
+        }
+        new android.app.AlertDialog.Builder(this, R.style.Idroid_Dialog)
+                .setTitle(R.string.settings_os_import_exists_title)
+                .setMessage(R.string.settings_os_import_exists_body)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setNeutralButton(R.string.settings_os_import_cache_only, (d, w) -> {
+                    DownloadService.startImport(this, uri, false, false);
+                    refreshHandler.postDelayed(refreshTick, 200);
+                })
+                .setPositiveButton(R.string.settings_os_import_reinstall, (d, w) -> {
+                    if (Kernel.hasRunningKernel()) {
+                        android.widget.Toast.makeText(this, R.string.settings_os_import_stop_guest, android.widget.Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    DownloadService.startImport(this, uri, true, true);
+                    refreshHandler.postDelayed(refreshTick, 200);
+                    startActivity(new android.content.Intent(this, SetupActivity.class));
+                })
+                .show();
     }
 
     /**

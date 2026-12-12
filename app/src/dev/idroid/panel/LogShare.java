@@ -65,7 +65,7 @@ final class LogShare {
 
     /** The share sheet, for an archive collect made. */
     static void share(Activity a, File zip) {
-        android.net.Uri uri = LogProvider.uri(zip);
+        android.net.Uri uri = LogProvider.uri(a, zip);
         Intent send = new Intent(Intent.ACTION_SEND)
                 .setType("application/zip")
                 .putExtra(Intent.EXTRA_STREAM, uri)
@@ -73,9 +73,12 @@ final class LogShare {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         send.setClipData(ClipData.newRawUri(zip.getName(), uri));  // the grant reaches the chooser's pick
         Intent chooser = Intent.createChooser(send, a.getString(R.string.settings_logs));
-        // Not to iOS: InstallActivity takes ZIP files too.
+        // Not to iOS: InstallActivity and ShareToGuestActivity take ZIP/general files too.
         chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
-                new android.content.ComponentName[] {new android.content.ComponentName(a, InstallActivity.class)});
+                new android.content.ComponentName[] {
+                        new android.content.ComponentName(a, InstallActivity.class),
+                        new android.content.ComponentName(a, ShareToGuestActivity.class)
+                });
         a.startActivity(chooser);
     }
 

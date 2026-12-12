@@ -135,10 +135,23 @@
     <string name="pad_zoom_guest">将双指手势交给 iPadOS</string>
     <string name="pad_zoom_panel">用双指缩放 iPad 屏幕</string>
 
-    <string name="local_open">打开本地 IPSW</string>
-    <string name="local_install">正在从本地 IPSW 准备系统</string>
-    <string name="local_cancel">取消准备</string>
-    <string name="local_hint">请选择手机本地的原始 iPhone 14 IPSW。首次安装可能仍需联网获取少量 Apple 密钥数据。</string>
+    <string name="local_open">从手机存储导入系统</string>
+    <string name="local_install">正在从本地系统归档准备</string>
+    <string name="local_cancel">取消</string>
+    <string name="local_hint">从手机存储选择已保存的 iDroid 系统归档（.ipsw）或官方 IPSW 安装包，无需重新下载。</string>
+    <string name="firmware_export">保存系统到手机存储</string>
+    <string name="firmware_export_detail">将已下载的系统文件导出为 .ipsw 归档以便离线复用</string>
+    <string name="firmware_export_running">正在保存系统到手机存储</string>
+    <string name="firmware_export_done">系统归档已保存到手机存储</string>
+    <string name="firmware_export_failed">保存系统归档失败：%1$s</string>
+    <string name="firmware_export_need_download_title">下载并保存系统？</string>
+    <string name="firmware_export_need_download_body">系统镜像在安装后已自动清理以节省空间。是否重新从 Apple 下载 %1$s 镜像并保存离线归档到手机存储？</string>
+    <string name="firmware_export_need_download_ok">下载并保存</string>
+    <string name="firmware_import_running">正在从存储导入系统</string>
+    <string name="firmware_import_failed">导入系统归档失败：%1$s</string>
+    <string name="firmware_import_done">系统归档已导入</string>
+    <string name="firmware_keep_after_install">安装后保留已下载的系统文件</string>
+    <string name="firmware_keep_after_install_detail">保留系统镜像以便随时保存到手机存储或离线重装</string>
 
 
     <!-- 设置（SettingsActivity），长按 App 图标进入。 -->
@@ -231,4 +244,40 @@
     <string name="exit_launch">内核启动失败</string>
     <string name="exit_status">客体运行 %1$d 秒后退出（状态码 %2$d）\n最后的日志类别（可能无关）— %3$s</string>
     <string-array name="exit_categories"><item>未知</item><item>客体断点</item><item>内核错误</item><item>异常中止</item><item>进程退出</item></string-array>
+
+    <!-- 系统备份与离线文件媒体互传 -->
+    <string name="settings_os_storage">系统存储与备份</string>
+    <string name="settings_os_export">保存系统到手机存储</string>
+    <string name="settings_os_export_ready">离线导出已缓存的 %1$s（%2$s）</string>
+    <string name="settings_os_export_download">下载并保存 %1$s（%2$s）到手机存储</string>
+    <string name="settings_os_import">从手机存储导入系统</string>
+    <string name="settings_os_import_detail">从本地保存的 .ipsw / 官方 IPSW 离线安装或恢复</string>
+    <string name="settings_os_import_exists_title">系统已安装</string>
+    <string name="settings_os_import_exists_body">当前设备已安装系统。要从该归档重新安装（将重置当前数据），还是仅将系统镜像导入本地缓存？</string>
+    <string name="settings_os_import_reinstall">重新安装系统</string>
+    <string name="settings_os_import_cache_only">仅缓存镜像</string>
+    <string name="settings_os_import_stop_guest">请先停止正在运行的系统，再从存储重新安装。</string>
+
+    <string name="share_title">文件与媒体互传</string>
+    <string name="share_detail">无需网络，与 %1$s 离线互传照片、视频和文件</string>
+    <string name="share_send_media">发送照片和视频到 iOS</string>
+    <string name="share_send_files">发送文件到 iOS</string>
+    <string name="share_filter_all">全部</string>
+    <string name="share_filter_media">照片与视频</string>
+    <string name="share_filter_files">文件</string>
+    <string name="share_from_guest_heading">来自 %1$s（点按保存或离线分享）</string>
+    <string name="share_empty">%1$s 内暂无照片、视频或用户文件。\n\n保存在 %1$s 相册、下载或“我的%2$s”中的文件会显示在这里用于离线分享。</string>
+    <string name="share_scanning">正在扫描 %1$s 存储…</string>
+    <string name="share_save_device">保存到安卓</string>
+    <string name="share_save_as">另存为…</string>
+    <string name="share_offline_send">离线分享</string>
+    <string name="share_send_to_ios_label">发送到 iOS</string>
+    <string name="share_sent_to_ios">已将 %1$d 个项目保存到 iOS 下载与文件（%2$d 个已添加到照片）</string>
+    <string name="share_sent_to_ios_files">已将 %1$d 个项目保存到 iOS 下载与文件</string>
+    <string name="share_saved_to_android">已将 %1$s 保存到安卓存储</string>
+    <string name="share_failed">传输失败：%1$s</string>
+    <string name="share_no_target_os">请先选择 iOS、iPadOS 或 macOS。</string>
+    <string name="share_selected_count">已选择 %1$d 项</string>
+    <string name="share_clear_selection">清除</string>
+    <string name="share_loading_more">共 %1$d 项</string>
 </resources>

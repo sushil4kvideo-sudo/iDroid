@@ -13,5 +13,10 @@
   <key>com.apple.private.MobileContainerManager.allowed</key><true/>
   <key>com.apple.lsapplicationworkspace.rebuildappdatabases</key><true/>
   <key>com.apple.private.coreservices.canmaplsdatabase</key><true/>
+  <key>com.apple.private.tcc.allow</key>
+  <array>
+    <string>kTCCServicePhotos</string>
+    <string>kTCCServicePhotosAdd</string>
+  </array>
 </dict>
 </plist>

@@ -438,6 +438,10 @@ public final class SetupActivity extends Activity {
         return Kernel.hasFirmware(this) + "/" + FirmwareDownload.downloaded(this) + "/" + DownloadService.running()
                 + "/" + (s.phase == FirmwareDownload.Phase.FAILED) + "/" + DownloadService.installing()
                 + "/" + FirmwareInstall.status.phase + "/" + DownloadService.localRunning()
+                + "/" + DownloadService.importing() + "/" + DownloadService.exporting()
+                + "/" + FirmwareArchive.exportStatus.ok
+                + "/" + (FirmwareArchive.exportStatus.error != null)
+                + "/" + (FirmwareArchive.importStatus.error != null)
                 + "/" + (FirmwareDownload.have(this) == 0);
     }
 
@@ -457,16 +461,9 @@ public final class SetupActivity extends Activity {
     private void firmware() {
         title.setText(words(getText(R.string.firmware_title)));
         firmwareShape = firmwareShape();
-        if (Kernel.hasFirmware(this)) {
-            item(R.string.firmware_title, getString(R.string.firmware_installed), GREEN);
-            return;
-        }
-        next.setEnabled(false);
-        String total = Setup.bytes(FirmwareDownload.total(this));
         Device device = Device.current(this);
-        text(body, getString(R.string.firmware_body, device.version, device.build, device.name, total, device.system), 16, WHITE);
-        if (DownloadService.localRunning()) {
-            text(body, getString(R.string.local_install), 15, WHITE);
+        if (DownloadService.exporting()) {
+            text(body, getString(R.string.firmware_export_running), 15, WHITE);
             progress = ui.progress(body, dp(20));
             progressText = text(body, "", 15, WHITE);
             progressDetail = text(body, "", 14, GREY);
@@ -474,10 +471,36 @@ public final class SetupActivity extends Activity {
             updateProgress();
             return;
         }
-        if (!DownloadService.running() && !FirmwareDownload.downloaded(this)
-                && FirmwareDownload.have(this) == 0 && Setup.storageOkLocal(this)) {
-            if (FirmwareInstall.status.phase == FirmwareInstall.Phase.FAILED && !FirmwareDownload.downloaded(this))
+        if (Kernel.hasFirmware(this)) {
+            item(R.string.firmware_title, getString(R.string.firmware_installed), GREEN);
+            if (FirmwareArchive.hasCompleteImages(this, device) && !DownloadService.running()) {
+                button(body, getString(R.string.firmware_export), v -> launchExportPicker(device));
+            }
+            if (FirmwareArchive.exportStatus.ok) {
+                text(body, getString(R.string.firmware_export_done), 14, GREEN);
+            } else if (FirmwareArchive.exportStatus.error != null) {
+                text(body, getString(R.string.firmware_export_failed, FirmwareArchive.exportStatus.error), 14, RED);
+            }
+            return;
+        }
+        next.setEnabled(false);
+        String total = Setup.bytes(FirmwareDownload.total(this));
+        text(body, getString(R.string.firmware_body, device.version, device.build, device.name, total, device.system), 16, WHITE);
+        if (DownloadService.localRunning() || DownloadService.importing()) {
+            text(body, getString(DownloadService.importing() ? R.string.firmware_import_running : R.string.local_install), 15, WHITE);
+            progress = ui.progress(body, dp(20));
+            progressText = text(body, "", 15, WHITE);
+            progressDetail = text(body, "", 14, GREY);
+            button(body, getString(R.string.local_cancel), v -> DownloadService.pause(this));
+            updateProgress();
+            return;
+        }
+        if (!DownloadService.running() && !FirmwareDownload.downloaded(this) && Setup.storageOkLocal(this)) {
+            if (FirmwareArchive.importStatus.error != null) {
+                text(body, getString(R.string.firmware_import_failed, FirmwareArchive.importStatus.error), 15, RED);
+            } else if (FirmwareInstall.status.phase == FirmwareInstall.Phase.FAILED) {
                 text(body, getString(R.string.install_failed, FirmwareInstall.status.error), 15, RED);
+            }
             button(body, getString(R.string.local_open), v -> {
                 Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
                 pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -497,11 +520,21 @@ public final class SetupActivity extends Activity {
             } else {
                 if (FirmwareInstall.status.phase == FirmwareInstall.Phase.FAILED)
                     text(body, getString(R.string.install_failed, FirmwareInstall.status.error), 15, RED);
+                if (FirmwareArchive.exportStatus.ok)
+                    text(body, getString(R.string.firmware_export_done), 14, GREEN);
+                else if (FirmwareArchive.exportStatus.error != null)
+                    text(body, getString(R.string.firmware_export_failed, FirmwareArchive.exportStatus.error), 14, RED);
+                LinearLayout keepCard = ui.card(body, null);
+                boolean keep = PerformanceProfile.keepDownloadedOs(this);
+                ui.switchRow(keepCard, getString(R.string.firmware_keep_after_install),
+                        getString(R.string.firmware_keep_after_install_detail), keep,
+                        (b, checked) -> PerformanceProfile.setKeepDownloadedOs(this, checked));
                 button(body, getString(R.string.install_start), v -> {
                     DownloadService.start(this);
                     FirmwareInstall.status.phase = FirmwareInstall.Phase.RUNNING;
                     main.postDelayed(this::render, 100);
                 });
+                button(body, getString(R.string.firmware_export), v -> launchExportPicker(device));
                 button(body, getString(R.string.firmware_delete), v -> {
                     FirmwareDownload.delete(this);
                     render();
@@ -541,6 +574,14 @@ public final class SetupActivity extends Activity {
         if (started) button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
     }
 
+    private void launchExportPicker(Device device) {
+        Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/octet-stream")
+                .putExtra(Intent.EXTRA_TITLE, FirmwareArchive.suggestedFileName(device));
+        startActivityForResult(create, 43);
+    }
+
     /**
      * Gives up a paused or failed download: what has come so far is deleted, once the user says
      * so, and the download starts from nothing next time. Not while it runs: pause it first.
@@ -560,17 +601,40 @@ public final class SetupActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == 42 && result == RESULT_OK && data != null && data.getData() != null
-                && !DownloadService.running() && !Kernel.hasFirmware(this)
-                && !FirmwareDownload.downloaded(this) && FirmwareDownload.have(this) == 0
-                && Setup.storageOkLocal(this)) {
-            DownloadService.startLocal(this, data.getData());
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (request == 42 && !DownloadService.running() && !Kernel.hasFirmware(this)
+                && !FirmwareDownload.downloaded(this) && Setup.storageOkLocal(this)) {
+            DownloadService.startImport(this, data.getData(), true, false);
+            main.postDelayed(this::render, 100);
+        } else if (request == 43 && !DownloadService.running()
+                && FirmwareArchive.hasCompleteImages(this, Device.current(this))) {
+            DownloadService.startExport(this, data.getData());
             main.postDelayed(this::render, 100);
         }
     }
 
     private void updateProgress() {
         if (progress == null) return;
+        if (DownloadService.exporting()) {
+            FirmwareArchive.ExportStatus ex = FirmwareArchive.exportStatus;
+            long total = Math.max(1L, ex.total > 0 ? ex.total : FirmwareArchive.exportTotalBytes(this, Device.current(this)));
+            int permille = (int) Math.min(1000L, ex.done * 1000L / total);
+            progress.setProgress(permille);
+            progressText.setText(getString(R.string.firmware_progress, Setup.bytes(ex.done), Setup.bytes(total)));
+            progressDetail.setText((permille / 10) + " %");
+            progressDetail.setTextColor(GREY);
+            return;
+        }
+        if (DownloadService.importing()) {
+            FirmwareArchive.ImportStatus im = FirmwareArchive.importStatus;
+            long total = Math.max(1L, im.total > 0 ? im.total : FirmwareDownload.total(this));
+            int permille = (int) Math.min(1000L, im.done * 1000L / total);
+            progress.setProgress(permille);
+            progressText.setText(getString(R.string.firmware_progress, Setup.bytes(im.done), Setup.bytes(total)));
+            progressDetail.setText((permille / 10) + " %");
+            progressDetail.setTextColor(GREY);
+            return;
+        }
         if (FirmwareDownload.downloaded(this) || DownloadService.localRunning()) {
             FirmwareInstall.Status i = FirmwareInstall.status;
             boolean on = DownloadService.installing();

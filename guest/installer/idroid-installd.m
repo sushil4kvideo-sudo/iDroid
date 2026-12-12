@@ -471,6 +471,63 @@ static void watchControls(void) {
   });
 }
 
+static NSString* const kMediaInbox = @"/private/var/mobile/Media/iDroidMediaInbox";
+
+@interface IDroidPHPhotoLibrary : NSObject
++ (instancetype)sharedPhotoLibrary;
+- (BOOL)performChangesAndWait:(dispatch_block_t)changeBlock error:(NSError**)error;
+@end
+
+@interface IDroidPHAssetChangeRequest : NSObject
++ (instancetype)creationRequestForAssetFromImageAtFileURL:(NSURL*)fileURL;
++ (instancetype)creationRequestForAssetFromVideoAtFileURL:(NSURL*)fileURL;
+@end
+
+static BOOL isVideoExtension(NSString* ext) {
+  NSString* e = ext.lowercaseString;
+  return [e isEqualToString:@"mov"] || [e isEqualToString:@"mp4"] || [e isEqualToString:@"m4v"] ||
+         [e isEqualToString:@"3gp"] || [e isEqualToString:@"avi"];
+}
+
+static void importMediaInbox(void) {
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSArray* files = [fm contentsOfDirectoryAtPath:kMediaInbox error:nil];
+  if (!files.count) return;
+  static void* photosLib = NULL;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    photosLib = dlopen("/System/Library/Frameworks/Photos.framework/Photos", RTLD_LAZY);
+  });
+  if (!photosLib) return;
+  Class libCls = NSClassFromString(@"PHPhotoLibrary");
+  Class reqCls = NSClassFromString(@"PHAssetChangeRequest");
+  if (!libCls || !reqCls) return;
+  IDroidPHPhotoLibrary* library = [(id)libCls sharedPhotoLibrary];
+  if (!library) return;
+
+  for (NSString* name in [files sortedArrayUsingSelector:@selector(compare:)]) {
+    if ([name hasPrefix:@"."] || [name hasSuffix:@".part"]) continue;
+    @autoreleasepool {
+      NSString* full = [kMediaInbox stringByAppendingPathComponent:name];
+      struct stat st;
+      if (lstat(full.fileSystemRepresentation, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+      NSURL* url = [NSURL fileURLWithPath:full];
+      BOOL video = isVideoExtension(name.pathExtension);
+      NSError* err = nil;
+      BOOL ok = [library performChangesAndWait:^{
+        if (video) [(id)reqCls creationRequestForAssetFromVideoAtFileURL:url];
+        else [(id)reqCls creationRequestForAssetFromImageAtFileURL:url];
+      } error:&err];
+      if (ok) {
+        unlink(full.fileSystemRepresentation);
+        NSLog(@"Imported media into Photos: %@", name);
+      } else {
+        NSLog(@"Deferred media import %@: %@", name, err.localizedDescription ?: @"unknown");
+      }
+    }
+  }
+}
+
 int main(void) {
   @autoreleasepool {
     watchControls();
@@ -488,6 +545,7 @@ int main(void) {
     if (fd < 0) NSLog(@"%@: %s; looking every 10 s", wake, strerror(errno));
     while (true) {
       scan();
+      importMediaInbox();
       char buf[64];
       if (fd < 0) sleep(10);
       else {
@@ -498,6 +556,9 @@ int main(void) {
           LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
           if ([ws respondsToSelector:@selector(openApplicationWithBundleID:)])
             [ws openApplicationWithBundleID:@"dev.idroid.clip"];
+        }
+        if (n > 0 && memchr(buf, 'M', n)) @autoreleasepool {
+          importMediaInbox();
         }
       }
     }

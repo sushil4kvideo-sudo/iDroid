@@ -130,6 +130,24 @@ final class GuestQuickActions {
         button(bottom, R.drawable.nav_switch, R.string.nav_switch,
                 () -> activity.startActivity(new Intent(activity, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         bottom.addView(new HoldPower(), cell());
+
+        TextView shareBtn = new TextView(activity);
+        shareBtn.setText(R.string.share_title);
+        shareBtn.setTextColor(ui.textPrimary);
+        shareBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
+        shareBtn.setGravity(Gravity.CENTER);
+        shareBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        shareBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66ffffff),
+                background(14, 0x558f99a8, 0x50293442), null));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.setMargins(dp(4), dp(6), dp(4), dp(2));
+        shareBtn.setOnClickListener(v -> {
+            close();
+            activity.startActivity(new Intent(activity, GuestShareActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        });
+        box.addView(shareBtn, slp);
+
         dialog.setContentView(box);
         Window w = dialog.getWindow();
         w.setBackgroundDrawable(ui.sheet(dp(24)));

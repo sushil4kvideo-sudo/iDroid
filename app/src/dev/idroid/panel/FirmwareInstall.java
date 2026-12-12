@@ -113,6 +113,8 @@ final class FirmwareInstall {
                 b.command().add("-local-ipsw");
                 b.command().add("-local-ipsw-socket");
                 b.command().add(socketPath.getAbsolutePath());
+            } else if (PerformanceProfile.keepDownloadedOs(context)) {
+                b.command().add("-keep");
             }
             process = b.start();
             if (stopped) process.destroyForcibly();

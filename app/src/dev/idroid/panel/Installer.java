@@ -214,6 +214,10 @@ final class Installer {
         signal(fifo, (byte)'\n');
     }
 
+    static boolean signalWake(File fifo, byte command) {
+        return signal(fifo, command);
+    }
+
     static boolean quickAction(Context c, byte command) {
         return signal(new File(Device.PHONE.home(c), "quick-actions.fifo"), command);
     }

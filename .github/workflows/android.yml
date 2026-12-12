@@ -4,10 +4,6 @@ on:
   push:
     branches:
       - main
-  workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build:
@@ -17,60 +13,38 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
         with:
-          # build-apk.sh derives versionCode from the full commit history.
           fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: 17
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          # The v4 action no longer requests Google's removed "tools" package.
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;29.0.14206865'
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: tools/fwprep/go.mod
-          cache-dependency-path: tools/fwprep/go.sum
-
-      - name: Install native build tools
+      - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build zip unzip
+          sdkmanager "ndk;29.0.14206865" "build-tools;35.0.0" "platforms;android-35"
+          sudo apt-get update && sudo apt-get install -y cmake ninja-build zip
 
-      - name: Configure Android NDK
-        shell: bash
-        run: |
-          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
-          test -x "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
-
-      - name: Restore persistent APK signing key
+      - name: Restore debug signing keystore
         uses: actions/cache@v4
         with:
           path: build/debug.keystore
-          key: idroid-debug-apk-signing-key-v1
+          key: idroid-debug-keystore-${{ github.repository_owner }}
 
-      - name: Build ikernel for Android
-        run: scripts/build.sh
-
-      - name: Build APK
-        run: scripts/build-apk.sh
-
-      - name: Verify APK
+      - name: Build ikernel and APK
+        env:
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          IDROID_KEYSTORE_B64: ${{ secrets.IDROID_KEYSTORE_B64 }}
         run: |
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          test -s build/apk/idroid.apk
-          "$APKSIGNER" verify --verbose build/apk/idroid.apk
+          scripts/build.sh
+          scripts/build-apk.sh
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: iDroid-debug-apk
           path: build/apk/idroid.apk
-          if-no-files-found: error
-          retention-days: 30

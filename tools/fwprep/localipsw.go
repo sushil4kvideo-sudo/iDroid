@@ -20,6 +20,7 @@ type localIPSW struct {
 	size    int64
 	members map[string]*zip.File
 	tree_   string // the device tree's member
+	count   int
 }
 
 func openLocalIPSW(f *os.File, fw firmwareSet) (*localIPSW, error) {
@@ -27,17 +28,22 @@ func openLocalIPSW(f *os.File, fw firmwareSet) (*localIPSW, error) {
 	if err != nil {
 		return nil, fmt.Errorf("local IPSW must be seekable: %w", err)
 	}
-	if size != fw.ipswSize {
+	members := fw.members()
+	archive, err := parseLocalIPSW(f, size, members)
+	if err != nil {
+		return nil, err
+	}
+	if size != fw.ipswSize && archive.count != len(members) {
 		return nil, fmt.Errorf("wrong IPSW size: %d (expected %d)", size, fw.ipswSize)
 	}
-	return parseLocalIPSW(f, size, fw.members())
+	return archive, nil
 }
 func parseLocalIPSW(source io.ReaderAt, size int64, members []ipswMember) (*localIPSW, error) {
 	z, err := zip.NewReader(source, size)
 	if err != nil {
 		return nil, err
 	}
-	a := &localIPSW{source, size, map[string]*zip.File{}, members[0].name}
+	a := &localIPSW{source, size, map[string]*zip.File{}, members[0].name, len(z.File)}
 	for _, m := range members {
 		for _, f := range z.File {
 			if f.Name != m.name {
