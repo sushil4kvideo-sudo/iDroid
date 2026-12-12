@@ -221,16 +221,19 @@
     <string name="licenses_missing">This build has no %1$s.</string>
 
     <!-- New versions (UpdateCheck). -->
-    <string name="update_title">iDroid %1$s is available (this is %2$s)</string>
+    <string name="update_title">iDroid build %1$s is available (installed version %2$s)</string>
     <string name="update_no_notes">This release has no notes.</string>
-    <string name="update_download">Download</string>
+    <string name="update_download">Download &amp; Install</string>
     <string name="update_later">Later</string>
     <string name="update_skip">Skip this version</string>
     <string name="update_page">Release page</string>
     <string name="update_checking">Checking…</string>
     <string name="update_latest">Version %1$s is the latest</string>
-    <string name="update_available">Version %1$s is available</string>
+    <string name="update_available">Build %1$s is available</string>
     <string name="update_failed">Could not check: %1$s</string>
+    <string name="update_downloading">Downloading and verifying iDroid update…</string>
+    <string name="update_download_failed">Update download failed: %1$s</string>
+    <string name="update_permission_hint">Allow iDroid to install unknown apps, then check for updates again.</string>
 
     <string name="diag_title">Boot and display diagnostics</string>
     <string name="diag_none">No local boot recorded in this app session.</string>
