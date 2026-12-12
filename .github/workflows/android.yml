@@ -53,7 +53,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/debug.keystore
-          key: idroid-debug-keystore-${{ github.repository_owner }}
+          key: idroid-debug-apk-signing-key-v1
 
       - name: Restore original signing key from repository secret
         env:
