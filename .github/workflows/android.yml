@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -88,6 +88,32 @@ jobs:
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
           test -s build/apk/idroid.apk
           "$APKSIGNER" verify --verbose build/apk/idroid.apk
+
+      - name: Publish APK to GitHub Releases
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK_PATH="build/apk/idroid.apk"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          PACKAGE_LINE="$("$AAPT" dump badging "$APK_PATH" | grep '^package:')"
+          VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p")"
+          VERSION_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          test -n "$VERSION_CODE"
+          TAG="apk-build-$VERSION_CODE"
+          NOTES="iDroid APK build #$VERSION_CODE (version $VERSION_NAME), built from commit $GITHUB_SHA. This is a signed update APK for the existing iDroid package."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber
+            gh release edit "$TAG" --title "iDroid APK build #$VERSION_CODE" --notes "$NOTES" --prerelease
+          else
+            gh release create "$TAG" "$APK_PATH" \
+              --title "iDroid APK build #$VERSION_CODE" \
+              --notes "$NOTES" \
+              --prerelease \
+              --target "$GITHUB_SHA"
+          fi
+          echo "Published: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
