@@ -1,24 +1,161 @@
-name: Build APK
+name: Build full iDroid APK
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-
+    runs-on: xcode-27
+    timeout-minutes: 120
+    outputs:
+      version_code: ${{ steps.apk.outputs.version_code }}
+      version_name: ${{ steps.apk.outputs.version_name }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      RVG_COMMITTED_METALLIBS: 1
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          # build-apk.sh derives versionCode from the full commit history.
           fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          test -d "$ANDROID_HOME/ndk/29.0.14206865"
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            work/src/reims-vgpu
+            work/src/metal2vulkan
+          key: gpu2-${{ hashFiles('gpu/sources.lock', 'gpu/patches/**') }}
+          restore-keys: gpu2-
+
+      - uses: actions/cache@v6
+        id: driver
+        with:
+          path: build/gpu/driver
+          key: driver-${{ hashFiles('gpu/sources.lock', 'scripts/build-gpu.sh', 'scripts/source-terms.py', 'gpu/host/vulkan_shim.*', 'gpu/env.sh', '.github/workflows/android.yml') }}
+
+      - uses: actions/cache@v6
+        id: bundle
+        with:
+          path: |
+            build/gpu/bundle/reims-graphics.bundle
+            build/gpu/bundle-watch/reims-graphics.bundle
+            build/gpu/bundle-mac/reims-graphics.bundle
+          key: bundle-${{ hashFiles('gpu/sources.lock', 'gpu/patches/**', 'gpu/bundle/**', 'gpu/env.sh', 'scripts/build-gpu.sh', '.github/workflows/android.yml') }}
+
+      - name: GPU sources
+        run: |
+          IDX=work/src/reims-vgpu/.git/index
+          WAS=$(git -C work/src/reims-vgpu rev-parse -q --verify HEAD 2>/dev/null || true)
+          if [ -f "$IDX" ]; then touch -r "$IDX" "$RUNNER_TEMP/index-time"; fi
+          if scripts/gpu-sources.sh; then
+            if [ -f "$RUNNER_TEMP/index-time" ] && [ "$(git -C work/src/reims-vgpu rev-parse HEAD)" = "$WAS" ]; then
+              touch -r "$RUNNER_TEMP/index-time" "$IDX"
+            fi
+          else
+            for d in work/src/reims-vgpu work/src/metal2vulkan; do
+              git -C "$d" status --short | head -20
+              git -C "$d" log --oneline -30 | cat || true
+            done
+            find work/src/reims-vgpu work/src/metal2vulkan -mindepth 1 -maxdepth 1 ! -name target -exec rm -rf {} +
+            scripts/gpu-sources.sh
+          fi
+          cd work/src/reims-vgpu
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+
+      - name: Build iDroid kernel
+        run: scripts/build.sh
+
+      - name: Build camera, audio, IPA installer and DNS components
+        run: |
+          scripts/build-camera.sh
+          scripts/build-audio.sh
+          scripts/build-installer.sh
+          scripts/build-dns.sh
+
+      - name: Build GPU library, Metal bundle and host
+        env:
+          BUNDLE: ${{ steps.bundle.outputs.cache-hit != 'true' && 'bundle' || '' }}
+        run: JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh lib $BUNDLE host
+
+      - name: Build Turnip and libadrenotools
+        if: steps.driver.outputs.cache-hit != 'true'
+        run: |
+          brew install meson bison flex glslang
+          python3 -m pip install --user --break-system-packages mako packaging pyyaml
+          PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH" scripts/build-gpu.sh driver
+
+      - name: Build full APK
+        id: apk
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          scripts/build-apk.sh | tee build/apk.log
+          if grep -E '^build-apk.sh: no (build/gpu|build/camera/ISP\.mediacapture|build/guest-audio|build/guest-installer/idroid-installd|build/guest-dns/idroid-dns|Go:)' build/apk.log; then
+            echo "::error::The APK is missing one or more upstream components."
+            exit 1
+          fi
+          test -s build/android/fwprep
+          test -s build/gpu/host/bin/gpu-host
+          test -s build/gpu/host/lib/libreims_vgpu.so
+          test -d build/gpu/bundle/reims-graphics.bundle
+          test -f build/gpu/driver/libvulkan_freedreno.so
+          test -f build/camera/ISP.mediacapture
+          test -f build/guest-audio/iDroidAudio.driver/iDroidAudio
+          test -f build/guest-installer/idroid-installd
+          test -f build/guest-dns/idroid-dns
+          test -s build/apk/aligned.apk
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | head -1)"
+          PACKAGE_LINE="$("$AAPT" dump badging build/apk/aligned.apk | grep '^package:')"
+          PACKAGE_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
+          VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p")"
+          VERSION_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          test "$PACKAGE_NAME" = "com.aistudio.idroid.k7m2xp"
+          test -n "$VERSION_CODE"
+          SIZE="$(stat -f%z build/apk/aligned.apk)"
+          echo "Full aligned APK size: $SIZE bytes"
+          test "$SIZE" -ge 15000000
+          mkdir -p out
+          cp build/apk/aligned.apk out/aligned.apk
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iDroid-aligned-${{ github.sha }}
+          path: out/aligned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: iDroid-aligned-${{ github.sha }}
+          path: out
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -29,95 +166,84 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          # The v4 action no longer requests Google's removed "tools" package.
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;29.0.14206865'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: tools/fwprep/go.mod
-          cache-dependency-path: tools/fwprep/go.sum
-
-      - name: Install native build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build zip unzip
-
-      - name: Configure Android NDK
-        shell: bash
-        run: |
-          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
-          test -x "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
-
-      - name: Restore the original APK signing key cache
+      - name: Restore the existing iDroid signing key
         uses: actions/cache@v4
         with:
           path: build/debug.keystore
           key: idroid-debug-apk-signing-key-v1
 
-      - name: Restore original signing key from repository secret
+      - name: Restore signing key from secret only when cache is unavailable
         env:
           IDROID_KEYSTORE_B64: ${{ secrets.IDROID_KEYSTORE_B64 }}
           IDROID_KEYSTORE_PASS: ${{ secrets.IDROID_KEYSTORE_PASS }}
         run: |
-          if [ -n "$IDROID_KEYSTORE_B64" ]; then
+          set -euo pipefail
+          if [ ! -s build/debug.keystore ] && [ -n "$IDROID_KEYSTORE_B64" ]; then
             mkdir -p build
-            printf '%s' "$IDROID_KEYSTORE_B64" | base64 -d > build/debug.keystore
+            printf '%s' "$IDROID_KEYSTORE_B64" | base64 --decode > build/debug.keystore
             chmod 600 build/debug.keystore
           fi
-
           if [ ! -s build/debug.keystore ]; then
-            echo "::error::Original APK signing key is unavailable. Add the original keystore as the IDROID_KEYSTORE_B64 repository secret; refusing to generate a different key."
+            echo "::error::The original iDroid signing key is unavailable. Refusing to sign with a new key because that would break app updates."
             exit 1
           fi
-
           keytool -list -keystore build/debug.keystore -storepass "${IDROID_KEYSTORE_PASS:-android}" >/dev/null
 
-      - name: Build ikernel for Android
-        run: scripts/build.sh
-
-      - name: Build APK
+      - name: Sign and verify the update APK
         env:
           IDROID_KEYSTORE_PASS: ${{ secrets.IDROID_KEYSTORE_PASS }}
           IDROID_KEY_PASS: ${{ secrets.IDROID_KEY_PASS }}
           IDROID_KEYSTORE_ALIAS: ${{ secrets.IDROID_KEYSTORE_ALIAS }}
-        run: scripts/build-apk.sh
-
-      - name: Verify APK
-        run: |
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          test -s build/apk/idroid.apk
-          "$APKSIGNER" verify --verbose build/apk/idroid.apk
-
-      - name: Publish APK to GitHub Releases
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
+          EXPECTED_VERSION_CODE: ${{ needs.build.outputs.version_code }}
         run: |
           set -euo pipefail
-          APK_PATH="build/apk/idroid.apk"
+          test -s out/aligned.apk
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
-          PACKAGE_LINE="$("$AAPT" dump badging "$APK_PATH" | grep '^package:')"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          PACKAGE_LINE="$("$AAPT" dump badging out/aligned.apk | grep '^package:')"
+          PACKAGE_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
           VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p")"
-          VERSION_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
-          test -n "$VERSION_CODE"
+          test "$PACKAGE_NAME" = "com.aistudio.idroid.k7m2xp"
+          test "$VERSION_CODE" = "$EXPECTED_VERSION_CODE"
+          KS_PASS="${IDROID_KEYSTORE_PASS:-android}"
+          KEY_PASS="${IDROID_KEY_PASS:-$KS_PASS}"
+          SIGN_ARGS=()
+          if [ -n "${IDROID_KEYSTORE_ALIAS:-}" ]; then SIGN_ARGS+=(--ks-key-alias "$IDROID_KEYSTORE_ALIAS"); fi
+          "$APKSIGNER" sign --ks build/debug.keystore --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" "${SIGN_ARGS[@]}" --out out/idroid.apk out/aligned.apk
+          "$APKSIGNER" verify --verbose out/idroid.apk
+          APK_SIZE="$(wc -c < out/idroid.apk | tr -d ' ')"
+          echo "Signed full APK size: $APK_SIZE bytes"
+          test "$APK_SIZE" -ge 15000000
+          sha256sum out/idroid.apk | tee out/idroid.apk.sha256
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iDroid-signed-build-${{ needs.build.outputs.version_code }}
+          path: |
+            out/idroid.apk
+            out/idroid.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: |
+          set -euo pipefail
           TAG="apk-build-$VERSION_CODE"
-          NOTES="iDroid APK build #$VERSION_CODE (version $VERSION_NAME), built from commit $GITHUB_SHA. This is a signed update APK for the existing iDroid package."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_PATH" --clobber
+          NOTES="Full iDroid APK build #$VERSION_CODE (version $VERSION_NAME), built from commit $GITHUB_SHA. Signed with the persistent iDroid app key for in-place updates."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/idroid.apk --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" "$APK_PATH" \
-              --title "iDroid APK build #$VERSION_CODE" \
+            gh release create "$TAG" out/idroid.apk \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "iDroid full APK build #$VERSION_CODE" \
               --notes "$NOTES" \
               --prerelease \
               --target "$GITHUB_SHA"
           fi
-          echo "Published: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: iDroid-debug-apk
-          path: build/apk/idroid.apk
-          if-no-files-found: error
-          retention-days: 30
+          echo "Published full APK: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
