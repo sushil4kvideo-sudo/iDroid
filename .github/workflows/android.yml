@@ -148,10 +148,13 @@ jobs:
           BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
           AAPT2="$BUILD_TOOLS/aapt2"
           test -x "$AAPT2" || { echo "::error::Android aapt2 was not found at $AAPT2"; exit 1; }
-          PACKAGE_LINE="$("$AAPT2" dump badging build/apk/aligned.apk | grep '^package:')"
-          PACKAGE_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
-          VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p")"
-          VERSION_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          PACKAGE_LINE="$("$AAPT2" dump badging build/apk/aligned.apk | grep -m1 '^package:')"
+
+          echo "APK package metadata: $PACKAGE_LINE"
+          # Parse the first quoted fields from aapt2's package record; avoid greedy sed matches.
+          PACKAGE_NAME="$(printf '%s\n' "$PACKAGE_LINE" | awk -F"'" '{print $2}')"
+          VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | awk -F"'" '{print $4}')"
+          VERSION_NAME="$(printf '%s\n' "$PACKAGE_LINE" | awk -F"'" '{print $6}')"
           echo "APK metadata: package=$PACKAGE_NAME versionCode=$VERSION_CODE versionName=$VERSION_NAME"
           test "$PACKAGE_NAME" = "com.aistudio.idroid.k7m2xp" || { echo "::error::Unexpected APK package: $PACKAGE_NAME"; exit 1; }
           test -n "$VERSION_CODE" || { echo "::error::APK versionCode is missing"; exit 1; }
@@ -230,9 +233,10 @@ jobs:
           APKSIGNER="$BUILD_TOOLS/apksigner"
           test -x "$AAPT2" || { echo "::error::Android aapt2 was not found at $AAPT2"; exit 1; }
           test -x "$APKSIGNER" || { echo "::error::apksigner was not found at $APKSIGNER"; exit 1; }
-          PACKAGE_LINE="$("$AAPT2" dump badging out/aligned.apk | grep '^package:')"
-          PACKAGE_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
-          VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p")"
+          PACKAGE_LINE="$("$AAPT2" dump badging out/aligned.apk | grep -m1 '^package:')"
+          echo "Release APK package metadata: $PACKAGE_LINE"
+          PACKAGE_NAME="$(printf '%s\n' "$PACKAGE_LINE" | awk -F"'" '{print $2}')"
+          VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | awk -F"'" '{print $4}')"
           echo "Release APK metadata: package=$PACKAGE_NAME versionCode=$VERSION_CODE"
           test "$PACKAGE_NAME" = "com.aistudio.idroid.k7m2xp" || { echo "::error::Unexpected release APK package: $PACKAGE_NAME"; exit 1; }
           test "$VERSION_CODE" = "$EXPECTED_VERSION_CODE" || { echo "::error::Release APK versionCode does not match the build job"; exit 1; }
