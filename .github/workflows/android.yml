@@ -5,11 +5,18 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Release publication needs contents: write; build itself remains read-only below.
+concurrency:
+  group: idroid-apk-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
+    permissions:
+      contents: read
     runs-on: xcode-27
     timeout-minutes: 120
     outputs:
