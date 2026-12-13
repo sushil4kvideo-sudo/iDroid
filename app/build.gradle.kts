@@ -10,7 +10,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.aistudio.idroid.k7m2xp"
+        applicationId = "dev.idroid.panel"
         minSdk = 26
         targetSdk = 36
         versionCode = providers.gradleProperty("IDROID_VERSION_CODE").orNull?.toIntOrNull() ?: 1
