@@ -11,70 +11,35 @@
 
 <p align="center">
   <a href="https://idroid.run/">Website</a> ·
-  <a href="https://github.com/tiann/iDroid/releases/latest">Download APK</a> ·
-  <a href="https://youtube.com/shorts/Af5EwiU-crM">Demo Video</a> ·
-  <a href="KNOWN-ISSUES.md">Known Issues</a> ·
-  <a href="https://github.com/tiann/iDroid/discussions">Discussions</a>
+  <a href="KNOWN-ISSUES.md">Known Issues</a>
 </p>
 
 ---
 
 iDroid runs an unmodified iOS system on Android — up to the Home Screen and apps — natively
-on your phone's arm64 CPU, inside an ordinary app, without root or flashing. There is no CPU
-emulation and no hypervisor: a small program, `ikernel`, stands in for Apple's XNU kernel.
+on your phone's arm64 CPU, inside an ordinary Android application, without root or flashing.
+There is no CPU emulation and no hypervisor: `ikernel` stands in for Apple's XNU kernel.
 
 > **Work in progress.** Expect rough edges and missing features. iDroid contains no Apple
 > software: the app downloads the firmware directly from Apple's servers onto your device.
 
-## Demo
+## Android App (Kotlin & Jetpack Compose)
 
-<p align="center">
-  <a href="https://youtube.com/shorts/Af5EwiU-crM">
-    <img src="https://img.youtube.com/vi/Af5EwiU-crM/maxresdefault.jpg" alt="iOS 27.2 running on Android in an ordinary app" width="600">
-  </a>
-</p>
+The Android host application under `app/src/main/` is built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Gradle (Kotlin DSL)**:
 
-<p align="center">
-  <a href="https://youtube.com/shorts/Af5EwiU-crM">Watch on YouTube Shorts: iOS 27.2 running on Android in an ordinary app</a>
-  · Interactive preview at <a href="https://idroid.run/">idroid.run</a>
-</p>
+- **Setup & Firmware Pipeline (`SetupActivity`, `Setup`, `FirmwareDownload`, `DownloadService`, `FirmwareArchive`, `FirmwareInstall`)**: Checks processor/kernel/RAM/storage/GPU compatibility, guides through background/phantom-process setup, downloads or imports local IPSW firmware files, and extracts/prepares the root filesystem via `fwprep`.
+- **Interactive Panel & Hardware Bridges (`MainActivity`, `PanelView`, `PanelLink`, `DisplayLink`, `AudioLink`, `HapticLink`, `CameraLink`, `BatteryLink`, `MotionSensors`, `TorchLink`, `VolumeLink`, `NetworkLink`)**: Renders guest display frames (with zero-copy `DisplayLink` when native libraries are bundled and bitmap fallback otherwise), forwards multi-touch/edge swipes, audio, haptics, camera, sensors, clipboard, and keyboard/controller input.
+- **Device Personalization & Overlays (`PhoneDisplay`, `WatchCase`, `MacControls`, `WindowBrightness`, `PerformanceProfile`)**: Supports iPhone, Apple Watch (with interactive digital crown/side button case overlay), and Mac modes with keyboard/trackpad overlays and PiP support.
+- **Guest Quick Actions & IPA Management (`GuestQuickActions`, `InstallActivity`, `Installer`, `InstallHistory`, `GuestShareActivity`, `ShareToGuestActivity`)**: Provides Control Center, App Switcher, AssistiveTouch, Wi-Fi/Location toggles, `.ipa` installation/history tracking, and bidirectional host-guest file sharing via `FileProvider`.
+- **Settings & Diagnostics (`SettingsActivity`, `SettingsDialogs`, `BootDiagnostics`, `ExitReport`, `LogShare`, `UpdateCheck`)**: Material 3 Navigation Compose settings screens for performance profiles, guest files/storage, boot diagnostics, log sharing, and update checks.
 
-## What it can do
+### Building with Gradle
 
-- **Ordinary app, no flashing or root.** Your Android system and data stay untouched.
-  Switching away keeps iOS running in the background; force-stopping or uninstalling the app
-  shuts it down cleanly.
-- **Native speed.** iOS code runs directly on your phone's CPU with no instruction
-  translation. After initial setup, iOS boots to the Home Screen in under a minute.
-- **Hardware-accelerated graphics (up to 120 FPS).** On supported GPUs, Metal runs on your
-  phone's GPU via Vulkan at up to your screen's refresh rate; otherwise iOS falls back to
-  CPU rendering.
-- **Full-screen touch, gestures, keys, and sound.** Displays edge-to-edge around camera
-  cutouts, supports iOS edge swipes (Home, Control Center) and Android volume keys, and
-  plays iOS audio through your speaker.
-- **Internet access.** iOS apps share your Android device's outbound network connection,
-  while internal listening services stay confined to loopback.
-- **Install `.ipa` apps.** Share an `.ipa` file to iDroid or open it with *"Install in
-  iOS"* to install unencrypted builds onto the Home Screen. (App Store downloads are
-  encrypted and will not run.)
+```sh
+./gradlew :app:assembleDebug
+```
 
-## How it works
-
-Android phones and iPhones share the arm64 architecture, so iDroid replaces only the kernel:
-
-- **`ikernel` plays XNU.** Every system call iOS makes is intercepted via `seccomp` and
-  answered by `ikernel` (BSD calls, Mach IPC, IOKit, and more).
-- **Real processes.** Each iOS process runs as a Linux process inside the app's sandbox,
-  sharing kernel state through shared memory.
-- **Metal on your GPU.** On supported GPUs, Metal is translated to Vulkan through
-  [reims-vgpu](https://github.com/steelbrain/reims-vgpu) and `metal2vulkan`, with CPU
-  rendering as fallback.
-- **Hardware described, not emulated.** The display, touch, volume keys, speaker, and motion
-  sensors (accelerometer, gyroscope, magnetometer, with device motion and which way up the
-  phone is held, so the screen turns with it) are exposed directly to iOS as its own devices.
-
-For technical details, see [docs/architecture.md](docs/architecture.md) and
-[gpu/README.md](gpu/README.md).
+Native guest/kernel subsystems (`kernel/`, `tools/fwprep/`, `gpu/`, `guest/`) are built separately with the repository's native build scripts (`scripts/build.sh`, `scripts/build-fwprep.sh`) and packaged under `jniLibs` when deploying full native runtime binaries.
 
 ## Requirements
 
@@ -90,59 +55,13 @@ The in-app setup guide checks your device automatically. See
 | **GPU** | Optional — Vulkan hardware rendering on supported GPUs (Qualcomm Adreno); falls back to CPU rendering otherwise |
 | **Firmware** | iOS 27.2.1 for iPhone 14, downloaded from Apple's servers during setup (Apple's software, under Apple's license; complying with that license is up to you) |
 
-## Getting started
-
-1. Download the latest `iDroid-*.apk` from
-   [Releases](https://github.com/tiann/iDroid/releases/latest), install it, and open it.
-2. Follow the first-run setup guide:
-   - **Check device:** checks processor, kernel, memory, storage, and GPU.
-   - **Allow processes:** lifts Android's child-process ("phantom process") limit
-     (Developer options on Android 13+, ADB on Android 12) and allows background running.
-   - **Get firmware:** downloads the required firmware (~11 GB, resumable) from Apple's
-     servers, or lets you pick a local IPSW file already on your phone.
-   - **Prepare:** unpacks and prepares the firmware on the phone (about two minutes).
-3. **Boot iOS.** The first boot takes a few minutes at the Apple logo, like setting up a
-   newly restored iPhone. Later boots take under a minute and go straight to the Home Screen
-   (there is no lock screen, and the side button does not lock).
-
-### Running in Docker
-
-You can also run iDroid on an `arm64` Linux host (Linux 5.13+) or an Apple Silicon Mac
-(via OrbStack, Docker Desktop, or Colima) with at least 8 GB of RAM available to Docker
-(on macOS, allocate at least 8 GB to the Docker VM) and ~40 GB free disk:
-
-```sh
-docker run --rm -it \
-  --platform linux/arm64 \
-  --security-opt seccomp=unconfined \
-  -p 127.0.0.1:8080:8080 \
-  -v idroid-data:/data \
-  ghcr.io/tiann/idroid:latest
-```
-
-The image contains no Apple firmware: on first start, it downloads the required iOS
-firmware (~11 GB) from Apple's servers into the `idroid-data` volume and prepares the
-rootfs; subsequent runs reuse that volume. Once booted, open http://127.0.0.1:8080 for the
-interactive web viewer. See [Dockerfile](Dockerfile) and
-[docker-compose.yml](docker-compose.yml) to build locally or mount optional guest
-components.
-
-### Troubleshooting & bug reports
-
-Read [KNOWN-ISSUES.md](KNOWN-ISSUES.md) before opening an issue. To share logs for a bug
-report, long-press iDroid's icon → **Settings** → **Share logs** right after the problem
-(before reopening the app, as each boot overwrites the log) and attach the ZIP to a
-[bug report](https://github.com/tiann/iDroid/issues/new/choose).
-
 ## Documentation
-
-Want to build iDroid from source, inspect how it works, or contribute?
 
 | Document | Contents |
 | --- | --- |
-| [docs/building.md](docs/building.md) | Building from source, deploying from a computer, and host-side firmware setup |
+| [docs/building.md](docs/building.md) | Building native components from source and host-side firmware setup |
 | [docs/development.md](docs/development.md) | Running tests, `ikernel` options, remote panel/audio tools, and debugging |
-| [docs/architecture.md](docs/architecture.md) | System internals, Android app details, host links, and repository layout |
+| [docs/architecture.md](docs/architecture.md) | System internals, host links, and repository layout |
 | [gpu/README.md](gpu/README.md) | Hardware rendering, GPU build, tests, and frame-rate benchmarks |
 | [docs/gpu/README.md](docs/gpu/README.md) | GPU engineering notes and driver workarounds |
 | [KNOWN-ISSUES.md](KNOWN-ISSUES.md) | Known issues, device requirements, and GPU support status |
@@ -183,8 +102,7 @@ Other people's work in the repository and in the app stays under its own license
 - `gpu/patches/` holds changes to `reims-vgpu` and `metal2vulkan`, which are their authors'
   under the GNU GPL (version 2 or later) or LGPL (version 3 or later); the patches, and
   `gpu/bundle/compat/` that the bundle's build uses, carry those licenses
-  (`GPL-2.0-or-later OR LGPL-3.0-or-later`). The app carries the two built from their
-  sources at the commits `gpu/sources.lock` pins, with these patches.
+  (`GPL-2.0-or-later OR LGPL-3.0-or-later`).
 - `tools/fwprep/aea/` is blacktop's, under the MIT license
   ([its LICENSE](tools/fwprep/aea/LICENSE)).
 

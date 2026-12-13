@@ -30,6 +30,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - name: Toolchains
         run: |
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
@@ -41,6 +47,14 @@ jobs:
         with:
           go-version-file: tools/fwprep/go.mod
           cache-dependency-path: tools/fwprep/go.sum
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '*.gradle.kts', 'app/*.gradle.kts') }}
+          restore-keys: gradle-
 
       - uses: actions/cache@v6
         with:
@@ -115,7 +129,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build
-          scripts/build-apk.sh | tee build/apk.log
+          chmod +x gradlew scripts/*.sh
+          sh scripts/build-apk.sh | tee build/apk.log
           if grep -E '^build-apk.sh: no (build/gpu|build/camera/ISP\.mediacapture|build/guest-audio|build/guest-installer/idroid-installd|build/guest-dns/idroid-dns|Go:)' build/apk.log; then
             echo "::error::The APK is missing one or more upstream components."
             exit 1

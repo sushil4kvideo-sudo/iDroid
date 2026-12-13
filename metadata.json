@@ -1,0 +1,8 @@
+{
+  "name": "iDroid",
+  "description": "Run iOS, watchOS, iPadOS, and macOS user space natively on arm64 Android with hardware display, audio, haptics, sensors, IPA installation, and offline file sharing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
