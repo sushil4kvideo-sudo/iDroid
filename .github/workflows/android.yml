@@ -130,13 +130,16 @@ jobs:
           test -f build/guest-installer/idroid-installd
           test -f build/guest-dns/idroid-dns
           test -s build/apk/aligned.apk
-          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | head -1)"
-          PACKAGE_LINE="$("$AAPT" dump badging build/apk/aligned.apk | grep '^package:')"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          AAPT2="$BUILD_TOOLS/aapt2"
+          test -x "$AAPT2" || { echo "::error::Android aapt2 was not found at $AAPT2"; exit 1; }
+          PACKAGE_LINE="$("$AAPT2" dump badging build/apk/aligned.apk | grep '^package:')"
           PACKAGE_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
           VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p")"
           VERSION_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
-          test "$PACKAGE_NAME" = "com.aistudio.idroid.k7m2xp"
-          test -n "$VERSION_CODE"
+          echo "APK metadata: package=$PACKAGE_NAME versionCode=$VERSION_CODE versionName=$VERSION_NAME"
+          test "$PACKAGE_NAME" = "com.aistudio.idroid.k7m2xp" || { echo "::error::Unexpected APK package: $PACKAGE_NAME"; exit 1; }
+          test -n "$VERSION_CODE" || { echo "::error::APK versionCode is missing"; exit 1; }
           SIZE="$(stat -f%z build/apk/aligned.apk)"
           echo "Full aligned APK size: $SIZE bytes"
           test "$SIZE" -ge 15000000
@@ -207,13 +210,17 @@ jobs:
         run: |
           set -euo pipefail
           test -s out/aligned.apk
-          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          PACKAGE_LINE="$("$AAPT" dump badging out/aligned.apk | grep '^package:')"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          AAPT2="$BUILD_TOOLS/aapt2"
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          test -x "$AAPT2" || { echo "::error::Android aapt2 was not found at $AAPT2"; exit 1; }
+          test -x "$APKSIGNER" || { echo "::error::apksigner was not found at $APKSIGNER"; exit 1; }
+          PACKAGE_LINE="$("$AAPT2" dump badging out/aligned.apk | grep '^package:')"
           PACKAGE_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
           VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p")"
-          test "$PACKAGE_NAME" = "com.aistudio.idroid.k7m2xp"
-          test "$VERSION_CODE" = "$EXPECTED_VERSION_CODE"
+          echo "Release APK metadata: package=$PACKAGE_NAME versionCode=$VERSION_CODE"
+          test "$PACKAGE_NAME" = "com.aistudio.idroid.k7m2xp" || { echo "::error::Unexpected release APK package: $PACKAGE_NAME"; exit 1; }
+          test "$VERSION_CODE" = "$EXPECTED_VERSION_CODE" || { echo "::error::Release APK versionCode does not match the build job"; exit 1; }
           KS_PASS="${IDROID_KEYSTORE_PASS:-android}"
           KEY_PASS="${IDROID_KEY_PASS:-$KS_PASS}"
           SIGN_ARGS=()
